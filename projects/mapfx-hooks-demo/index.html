@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>mapfx-hooks — Açılış Hook Kütüphanesi (demo)</title>
+</head>
+<body>
+<script type="module">
+import { ExplainerStage } from "/core/runtime/stage.js";
+import { clamp, lerp, smoothstep, smootherstep, withAlpha } from "/core/runtime/motion.js";
+import { UNIT, LON0, LAT_TOP, COARSE } from "/projects/osmanli/geo.js";
+import * as fx from "/core/runtime/mapfx.js";
+import { hooks, HOOKS, pickHook, keywordLine, whatIfProgress } from "/core/runtime/mapfx-hooks.js";
+import { MapCamera, toScreen as camScreen, applyWorld } from "/core/runtime/mapcam.js";
+import { sfxTimeline } from "/core/runtime/mapfx-sfx.js";
+
+/* One scene per hook pattern. Each scene = a topic sentence → pickHook() → the pattern, on a map the topic needs. */
+const D = 5.6, T0 = 2.0;
+const SCENES = [
+  { id: "impossible",  topic: "Afrika'dan Avrupa'ya yürüyerek geçilemez",                         cam: [-5.6, 37.2, 150] },
+  { id: "spotlight",   topic: "İspanya'nın en garip sınırları",                                    cam: [-3.5, 40.0, 58] },
+  { id: "splitStat",   topic: "Mısır nüfusunun yüzde 95'i neden Nil'de yaşıyor?",                  cam: [31.5, 26.5, 62] },
+  { id: "closeness",   topic: "Tunus ile İtalya arası sadece 145 km",                              cam: [11.8, 37.4, 150] },
+  { id: "crowd",       topic: "İkinci Dünya Savaşı'nda Avrupa yanarken İsviçre neden dokunulmadı?", cam: [11, 48.2, 54] },
+  { id: "whatIf",      topic: "Ya her ülke boş topraklarını silseydi?",                            cam: [17, 29, 24] },
+  { id: "counter",     topic: "İstanbul 2.000 yıl boyunca herkesin hedefiydi",                     cam: [29.2, 41.0, 100] },
+  { id: "titleCard",   topic: "Roma İmparatorluğu topraklarında bugün kaç ülke var?",              cam: [14, 41, 27] },
+  { id: "zoomNowhere", topic: "Dünyanın en küçük ülkelerinden biri nerede?",                       cam: null },
+].map((s, i) => ({ ...s, a: T0 + i * D, b: T0 + (i + 1) * D }));
+const DURATION = T0 + SCENES.length * D + 2.6;
+
+const stage = new ExplainerStage({
+  id: "mapfx-hooks-demo",
+  title: "mapfx-hooks — Açılış Hook Kütüphanesi",
+  duration: DURATION, fps: 30, bg: "#091921",
+  chapters: [{ start: 0, end: T0, title: "Giriş" }, ...SCENES.map((s) => ({ start: s.a, end: s.b, title: s.id })), { start: SCENES.at(-1).b, end: DURATION, title: "Kullanım" }],
+  captions: SCENES.map((s) => ({ start: s.a + 0.25, end: s.b - 0.15, text: s.topic })),
+  events: [...sfxTimeline(SCENES.map((s) => ({ id: "hook_" + s.id, t: s.a, count: s.id === "counter" ? 6 : 1 }))), { t: DURATION - 2.4, sfx: "chime", gain: 0.6 }],
+});
+stage.meta.bgm = "docu_drone";
+stage.meta.lang = "tr";
+
+const S = smoothstep, E = smootherstep;
+const PAPER = "#f4ebd4", LAND = "#dbc39a", SEA0 = "#0d2c39", SEA1 = "#061219", GOLD = "#ffda36";
+const SANS = '"Helvetica Neue", Arial, sans-serif', MONO = '"SFMono-Regular", Menlo, "Courier New", monospace';
+const ctx = stage.ctx;
+
+/* projection */
+const merc = (lat) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) * (180 / Math.PI);
+const MTOP = merc(LAT_TOP), wx = (lon) => (lon - LON0) * UNIT, wy = (lat) => (MTOP - merc(lat)) * UNIT;
+const land = new Map(COARSE.map((c) => [c.n, new Path2D(c.d)]));
+const R = (n) => fx.regionOf(COARSE, n);
+const EUROPE = ["France", "Spain", "Italy", "Germany", "Poland", "Romania", "Hungary", "Austria", "Czechia", "Slovakia", "Croatia", "Serbia", "Bulgaria", "Greece", "Belgium", "Netherlands", "Ukraine", "Portugal", "United Kingdom", "Ireland", "Norway", "Sweden", "Denmark", "Finland", "Lithuania", "Latvia", "Estonia", "Belarus", "Slovenia", "Bosnia and Herz.", "Albania", "Macedonia", "Montenegro", "Kosovo", "Luxembourg", "Moldova"];
+const ROMA = ["Italy", "France", "Spain", "Portugal", "United Kingdom", "Greece", "Turkey", "Egypt", "Libya", "Tunisia", "Algeria", "Morocco", "Syria", "Lebanon", "Israel", "Jordan", "Bulgaria", "Romania", "Serbia", "Croatia", "Bosnia and Herz.", "Albania", "Macedonia", "Montenegro", "Kosovo", "Hungary", "Austria", "Switzerland", "Belgium", "Netherlands", "Germany", "Slovenia", "Cyprus", "Palestine", "Iraq"];
+const REG = { spain: R("Spain"), europe: R(EUROPE), swiss: R("Switzerland"), egypt: R("Egypt"), roma: R(ROMA) };
+const EMPTY = new Set(["Libya", "Algeria", "Mauritania", "Mali", "Niger", "Chad", "Saudi Arabia", "Sudan", "Oman", "Kazakhstan", "Turkmenistan", "Uzbekistan"]);
+
+/* camera: hard cuts between scene shots (+ punch), then a slow dive into Malta for the last hook */
+const MALTA = [14.4, 35.9];
+function buildCam(portrait) {
+  const shot = (lon, lat, k) => ({ x: wx(lon), y: wy(lat), s: (k * (portrait ? 1 : 1.3)) / UNIT });
+  const cuts = SCENES.slice(0, 8).map((s, i) => ({ at: i * D, to: shot(...s.cam) }));
+  const cam = new MapCamera(shot(22, 42, 22));
+  cam.cuts({ a: T0, d: 8 * D, shots: cuts, punch: 0.05, decay: 4 });
+  cam.dive({ a: SCENES[8].a + 0.8, d: 3.2, to: shot(MALTA[0], MALTA[1], 1100) });
+  return cam;
+}
+const CAMS = {};
+let cs = null;
+const shiftY = (st) => (st.isPortrait ? 40 : 0);
+const env = (st) => ({
+  ctx, st,
+  scr: (lo, la) => camScreen(cs, st, wx(lo), wy(la), shiftY(st)),
+  sw: (x, y) => camScreen(cs, st, x, y, shiftY(st)),
+  world: (fn) => { ctx.save(); const px = applyWorld(ctx, cs, st, shiftY(st)); fn(px); ctx.restore(); },
+});
+
+function baseMap(st, fade = null) {
+  const g = ctx.createLinearGradient(0, 0, 0, st.H); g.addColorStop(0, SEA0); g.addColorStop(1, SEA1);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, st.W, st.H);
+  ctx.save(); const px = applyWorld(ctx, cs, st, shiftY(st)); ctx.lineJoin = "round";
+  for (const [w, a] of [[40, 0.07], [22, 0.09], [10, 0.12]]) { ctx.lineWidth = px * w; ctx.strokeStyle = `rgba(113,233,237,${a})`; for (const c of COARSE) ctx.stroke(land.get(c.n)); }
+  for (const c of COARSE) { ctx.globalAlpha = fade && fade.has(c.n) ? 1 - fade.get(c.n) : 1; ctx.fillStyle = LAND; ctx.fill(land.get(c.n), "evenodd"); }
+  ctx.globalAlpha = 1; ctx.lineWidth = px * 1.1; ctx.strokeStyle = "rgba(20,36,42,0.5)"; for (const c of COARSE) ctx.stroke(land.get(c.n));
+  ctx.restore();
+}
+
+const NILE = [[31.25, 30.05], [31.18, 27.18], [32.65, 25.7], [32.9, 24.1]];
+const FIRES = [[2.35, 48.86], [13.4, 52.5], [21, 52.2], [12.5, 41.9], [16.4, 48.2], [4.35, 50.85], [20.46, 44.8], [30.5, 50.45], [23.7, 38], [19.04, 47.5], [14.4, 50.1], [10.75, 59.9], [12.57, 55.7], [4.9, 52.4], [-3.7, 40.4], [-0.1, 51.5]];
+
+const SCENE_FX = {
+  impossible(e, l) { hooks.impossible(e, l, { route: [[-7.6, 33.6], [-6.4, 34.9], [-5.6, 36.0]], beyond: [[-4.4, 37.1], [-3.7, 40.4], [2.3, 48.8]], breakAt: [-5.6, 36.0] }); },
+  spotlight(e, l) { hooks.spotlight(e, l, { region: REG.spain, line1: "GÖRÜNDÜĞÜ KADAR", line2: "BASİT DEĞİL" }); },
+  splitStat(e, l) {
+    e.world((px) => fx.glowRegion(ctx, REG.egypt, { p: S(0, 0.6, l), color: "#ffffff", px, fill: 0.06, t: l }));
+    hooks.splitStat(e, l, { line: NILE, a: { pct: 95, color: "#6cb4ff", at: [35.4, 26.6], label: "NİL BOYUNDA" }, b: { pct: 5, color: "#ffb25a", at: [27.4, 26.2], label: "ÇÖLÜN GERİSİ" } });
+  },
+  closeness(e, l) {
+    e.world((px) => { fx.flagFill(ctx, R("Italy"), { bands: ["#2e9b4f", "#ffffff", "#d52b1e"], dir: "v", px, p: S(0, 0.6, l), alpha: 0.55 }); fx.flagFill(ctx, R("Tunisia"), { bands: ["#e70013"], px, p: S(0.2, 0.8, l), alpha: 0.55 }); });
+    hooks.closeness(e, l, { a: { lon: 12.6, lat: 37.7, bands: ["#2e9b4f", "#ffffff", "#d52b1e"], dir: "v", name: "İTALYA" }, b: { lon: 11.0, lat: 37.1, bands: ["#e70013"], emblem: "crescent", name: "TUNUS" }, label: "145 km" });
+  },
+  crowd(e, l) { hooks.crowd(e, l, { region: REG.europe, fires: FIRES, exception: REG.swiss, title: "İKİNCİ DÜNYA SAVAŞI", label: { text: "İSVİÇRE", at: [8.2, 46.8] } }); },
+  whatIf(e, l) { hooks.whatIf(e, l, { label: "DELETE" }); },
+  counter(e, l) { hooks.counter(e, l, { at: [28.98, 41.01], from: 1923, to: 2000, unit: "YIL", note: "HERKES İSTANBUL'U İSTEDİ" }); },
+  titleCard(e, l) {
+    e.world((px) => fx.fillRegions(ctx, [{ region: REG.roma, color: "#c8281c" }], { px, p: E(0.2, 1.4, l), alpha: 0.85 }));
+    hooks.titleCard(e, l, { line1: "ROMA İMPARATORLUĞU", line2: "BUGÜN KAÇ ÜLKE?", badge: "ÜLKE", who: "sultan", narratorLine: "Tahmin et!" });
+  },
+  zoomNowhere(e, l) { hooks.zoomNowhere(e, l, { at: MALTA, name: "MALTA", from: [-1, -1] }); },
+};
+
+function ui(t, st) {
+  const p = st.isPortrait, cx = st.W / 2;
+  if (t < T0) {
+    const a = S(0.2, 0.7, t) * (1 - S(T0 - 0.4, T0, t));
+    st.drawText("REFERANSLARDAN ÇIKARILAN 9 AÇILIŞ MEKANİZMASI", cx, p ? st.H * 0.36 : st.H * 0.34, { size: p ? 26 : 22, weight: 700, family: MONO, color: GOLD, align: "center", letterSpacing: 4, alpha: a, maxWidth: st.safe.w, role: "kicker" });
+    st.drawText("HOOK KÜTÜPHANESİ", cx, p ? st.H * 0.44 : st.H * 0.46, { size: p ? 92 : 80, weight: 900, family: '"Arial Black", Arial, sans-serif', color: PAPER, align: "center", baseline: "middle", alpha: a, strokeColor: "rgba(6,18,25,0.85)", strokeWidth: 9, maxWidth: st.safe.w, role: "headline" });
+    return;
+  }
+  const end = SCENES.at(-1).b;
+  if (t >= end) {
+    const a = S(end, end + 0.5, t);
+    ctx.save(); ctx.globalAlpha = a * 0.78; ctx.fillStyle = "#061219"; ctx.fillRect(0, 0, st.W, st.H); ctx.restore();
+    st.drawText("KONUYA GÖRE SEÇ", cx, p ? st.H * 0.38 : st.H * 0.34, { size: p ? 28 : 24, weight: 700, family: MONO, color: GOLD, align: "center", letterSpacing: 5, alpha: a, maxWidth: st.safe.w, role: "kicker" });
+    st.drawText("pickHook(konu)", cx, p ? st.H * 0.46 : st.H * 0.45, { size: p ? 62 : 52, weight: 800, family: MONO, color: PAPER, align: "center", baseline: "middle", alpha: a, maxWidth: st.safe.w, role: "headline" });
+    st.drawText("core/runtime/mapfx-hooks.js", cx, p ? st.H * 0.53 : st.H * 0.54, { size: p ? 30 : 26, weight: 500, family: MONO, color: "rgba(244,235,212,0.85)", align: "center", alpha: a, maxWidth: st.safe.w, role: "body" });
+    return;
+  }
+  const s = SCENES.find((q) => t >= q.a && t < q.b) || SCENES.at(-1), idx = SCENES.indexOf(s) + 1;
+  const a = S(s.a, s.a + 0.25, t) * (1 - S(s.b - 0.2, s.b, t)), y = st.safe.top + (p ? 26 : 6), h = p ? 116 : 84;
+  ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = "rgba(8,22,30,0.9)"; ctx.beginPath(); ctx.roundRect(st.safe.left, y, st.safe.w, h, 16); ctx.fill(); ctx.strokeStyle = withAlpha(GOLD, 0.8); ctx.lineWidth = 3; ctx.stroke(); ctx.restore();
+  st.drawText(`${idx} / ${SCENES.length}  ·  hooks.${s.id}()`, st.safe.left + 24, y + h * 0.32, { size: p ? 30 : 26, weight: 800, family: MONO, color: GOLD, align: "left", baseline: "middle", alpha: a, maxWidth: st.safe.w - 48, role: "kicker" });
+  st.drawText(HOOKS[s.id].tr, st.safe.left + 24, y + h * 0.72, { size: p ? 28 : 24, weight: 600, family: SANS, color: PAPER, align: "left", baseline: "middle", alpha: a, maxWidth: st.safe.w - 48, role: "body" });
+}
+
+stage.start((t, st) => {
+  cs = (CAMS[st.isPortrait] ??= buildCam(st.isPortrait)).at(t);
+  const s = SCENES.find((q) => t >= q.a && t < q.b), l = s ? t - s.a : 0;
+  // the what-if scene deletes the empty countries: fade them before the hook draws on top
+  const fade = s && s.id === "whatIf" ? new Map([...EMPTY].map((n) => [n, whatIfProgress(l)])) : null;
+  baseMap(st, fade);
+  if (s) {
+    const e = env(st);
+    SCENE_FX[s.id](e, l);
+    if (s.id === "whatIf") keywordLine(st, [["Ya her ülke ", 0], ["boş topraklarını", 1], [" silseydi?", 0]], st.W / 2, st.safe.bottom - (st.isPortrait ? 360 : 250), { size: st.isPortrait ? 44 : 38, alpha: S(0.3, 0.8, l) * (1 - S(D - 0.4, D, l)) });
+  }
+  ui(t, st);
+  st.drawCaptions(t, stage.meta.captions, { bg: "rgba(8,22,30,0.88)", color: PAPER, accent: GOLD, size: st.isPortrait ? 36 : 32, y: st.safe.bottom - (st.isPortrait ? 56 : 24) });
+});
+</script>
+</body>
+</html>

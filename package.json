@@ -1,0 +1,17 @@
+{
+  "name": "mapeditor",
+  "version": "0.1.0",
+  "description": "Code-only map film studio: map effects (mapfx), camera moves (mapcam), opening hooks (mapfx-hooks) and matching sounds, rendered to 9:16 / 16:9 video with a live render panel.",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "readcheck": "node core/render/readcheck.mjs",
+    "render": "node core/scripts/render-dashboard.mjs",
+    "serve": "node core/render/server.mjs",
+    "test": "node core/tests/mapfx.test.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "^1.50.0",
+    "three": "^0.170.0"
+  }
+}

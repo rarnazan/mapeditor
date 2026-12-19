@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Render Paneli</title>
+<style>
+  :root { --bg:#071218; --card:#0d222c; --line:#1b3b49; --ink:#f4ebd4; --mut:#8fb0bb; --gold:#ffda36; --cyan:#71e9ed; --red:#ff4a32; --ok:#5be28a; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.45 "Helvetica Neue",Arial,sans-serif; }
+  .wrap { max-width:1180px; margin:0 auto; padding:22px 20px 40px; }
+  header { display:flex; align-items:baseline; justify-content:space-between; gap:16px; flex-wrap:wrap; }
+  h1 { margin:0; font-size:22px; letter-spacing:.2px; }
+  .sub { color:var(--mut); font:13px ui-monospace,Menlo,monospace; }
+  .pill { display:inline-block; padding:3px 10px; border-radius:99px; border:1px solid var(--line); font:12px ui-monospace,Menlo,monospace; color:var(--cyan); }
+  .pill.run { color:var(--gold); border-color:#5b4d10; } .pill.done { color:var(--ok); border-color:#1d5a35; } .pill.err { color:var(--red); border-color:#6b2118; }
+  .grid { display:grid; grid-template-columns: 1.55fr 1fr; gap:16px; margin-top:18px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px; }
+  .card h2 { margin:0 0 12px; font:600 12px ui-monospace,Menlo,monospace; letter-spacing:2px; color:var(--mut); text-transform:uppercase; }
+  .hero { display:grid; grid-template-columns: auto 1fr; gap:22px; align-items:center; }
+  .ring { position:relative; width:170px; height:170px; }
+  .ring svg { transform:rotate(-90deg); } .ring .pct { position:absolute; inset:0; display:grid; place-items:center; font:800 40px "Arial Black",Arial,sans-serif; }
+  .ring .pct small { font-size:18px; color:var(--mut); }
+  .count { font:800 56px/1 ui-monospace,Menlo,monospace; color:var(--gold); letter-spacing:-1px; }
+  .lab { color:var(--mut); font:12px ui-monospace,Menlo,monospace; letter-spacing:1.5px; text-transform:uppercase; margin-bottom:4px; }
+  .stats { display:grid; grid-template-columns: repeat(4,1fr); gap:10px; margin-top:16px; }
+  @media (max-width: 640px) { .stats { grid-template-columns: repeat(2,1fr); } }
+  .stat { background:#0a1b23; border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  .stat b { display:block; font:700 17px ui-monospace,Menlo,monospace; margin-top:2px; white-space:nowrap; }
+  .bar { height:12px; background:#0a1b23; border:1px solid var(--line); border-radius:99px; overflow:hidden; margin-top:16px; }
+  .bar > i { display:block; height:100%; width:0; background:linear-gradient(90deg,var(--gold),#ffb300); transition:width .25s linear; }
+  .stage { display:flex; align-items:center; gap:12px; padding:9px 0; border-bottom:1px dashed var(--line); }
+  .stage:last-child { border-bottom:0; }
+  .dot { width:22px; height:22px; border-radius:50%; border:2px solid var(--line); display:grid; place-items:center; font-size:12px; color:#0a1b23; flex:none; }
+  .stage.active .dot { border-color:var(--gold); animation:pulse 1s infinite; } .stage.done .dot { background:var(--ok); border-color:var(--ok); }
+  .stage .name { flex:1; } .stage .dur { color:var(--mut); font:12px ui-monospace,Menlo,monospace; }
+  .stage.todo { opacity:.45; }
+  @keyframes pulse { 0%,100% { box-shadow:0 0 0 0 rgba(255,218,54,.5);} 50% { box-shadow:0 0 0 7px rgba(255,218,54,0);} }
+  .preview { display:grid; place-items:center; background:#050d11; border-radius:10px; min-height:220px; overflow:hidden; }
+  .preview img { max-width:100%; max-height:430px; display:block; border-radius:6px; }
+  .timeline { position:relative; height:46px; margin-top:6px; }
+  .seg { position:absolute; top:0; height:26px; border-radius:6px; background:#143242; border:1px solid var(--line); font:11px ui-monospace,Menlo,monospace; color:var(--mut); padding:5px 6px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .seg.on { background:#3b3410; border-color:#8a7414; color:var(--gold); }
+  .head { position:absolute; top:-4px; bottom:0; width:2px; background:var(--red); box-shadow:0 0 8px var(--red); }
+  .tick { position:absolute; top:30px; font:10px ui-monospace,Menlo,monospace; color:var(--mut); transform:translateX(-50%); }
+  .cap { margin-top:12px; padding:10px 12px; background:#0a1b23; border-left:3px solid var(--gold); border-radius:6px; min-height:44px; font-style:italic; font-family:Georgia,serif; font-size:16px; }
+  .log { max-height:210px; overflow:auto; font:12px/1.55 ui-monospace,Menlo,monospace; color:var(--mut); }
+  .log b { color:var(--cyan); font-weight:500; }
+  .err { color:var(--red); white-space:pre-wrap; font:12px ui-monospace,Menlo,monospace; margin-top:10px; }
+  .live { display:inline-block; width:9px; height:9px; border-radius:50%; background:var(--ok); margin-right:6px; animation:pulse 1.2s infinite; }
+  .live.off { background:var(--red); animation:none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1 id="title">Render paneli</h1>
+      <div class="sub" id="sub">bağlanıyor…</div>
+    </div>
+    <div><span class="live" id="live"></span><span class="pill" id="phasePill">—</span></div>
+  </header>
+
+  <div class="grid">
+    <section class="card">
+      <h2>İlerleme</h2>
+      <div class="hero">
+        <div class="ring">
+          <svg width="170" height="170" viewBox="0 0 170 170">
+            <circle cx="85" cy="85" r="74" fill="none" stroke="#12303d" stroke-width="14"/>
+            <circle id="arc" cx="85" cy="85" r="74" fill="none" stroke="#ffda36" stroke-width="14" stroke-linecap="round" stroke-dasharray="465" stroke-dashoffset="465"/>
+          </svg>
+          <div class="pct"><span><span id="pct">0</span><small>%</small></span></div>
+        </div>
+        <div>
+          <div class="lab">Kalan süre (geri sayım)</div>
+          <div class="count" id="eta">--:--</div>
+          <div class="lab" style="margin-top:12px">Tahmini bitiş</div>
+          <div id="finish" style="font:600 18px ui-monospace,Menlo,monospace">—</div>
+        </div>
+      </div>
+      <div class="bar"><i id="bar"></i></div>
+      <div class="stats">
+        <div class="stat"><div class="lab">Kare</div><b id="frame">0 / 0</b></div>
+        <div class="stat"><div class="lab">Hız</div><b id="fps">—</b></div>
+        <div class="stat"><div class="lab">Geçen süre</div><b id="elapsed">00:00</b></div>
+        <div class="stat"><div class="lab">Videoda an</div><b id="vt">0.0 / 0 s</b></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Aşamalar</h2>
+      <div id="stages"></div>
+      <div class="err" id="err"></div>
+    </section>
+
+    <section class="card">
+      <h2>Canlı kare</h2>
+      <div class="preview"><img id="prev" alt="" style="display:none"><span id="prevEmpty" class="sub">Kare render'ı başlayınca burada görünecek</span></div>
+      <div class="cap" id="cap">—</div>
+    </section>
+
+    <section class="card">
+      <h2>Sahne çizelgesi</h2>
+      <div class="timeline" id="tl"></div>
+      <h2 style="margin-top:34px">Olay günlüğü</h2>
+      <div class="log" id="log"></div>
+    </section>
+  </div>
+</div>
+
+<script>
+const STAGES = [["qa","Okunabilirlik denetimi (readcheck)"],["tts","Türkçe anlatım · altyazı hizalama"],["mix","Ses karışımı · −14 LUFS"],["render","Kare kare render"],["mux","Ses ile birleştirme"],["done","Tamamlandı"]];
+const $ = (id) => document.getElementById(id);
+const fmt = (ms) => { if (ms == null || !isFinite(ms)) return "--:--"; const s = Math.max(0, Math.round(ms / 1000)); return String(Math.floor(s/60)).padStart(2,"0") + ":" + String(s%60).padStart(2,"0"); };
+let st = null, recvAt = 0, built = false, lastPrevFrame = -1;
+
+function build() {
+  $("stages").innerHTML = STAGES.map(([k, n]) => `<div class="stage todo" id="st_${k}"><div class="dot"></div><div class="name">${n}</div><div class="dur" id="d_${k}"></div></div>`).join("");
+  built = true;
+}
+function buildTimeline() {
+  const m = st.meta; if (!m || $("tl").dataset.ok) return;
+  const D = m.duration, tl = $("tl"); tl.dataset.ok = 1;
+  (m.chapters || []).forEach((c, i) => {
+    const d = document.createElement("div"); d.className = "seg"; d.id = "seg" + i;
+    d.style.left = (c.start / D * 100) + "%"; d.style.width = Math.max(2, (c.end - c.start) / D * 100 - 0.4) + "%"; d.textContent = c.title; d.title = c.title + ` (${c.start}–${c.end}s)`; tl.appendChild(d);
+  });
+  for (let s = 0; s <= D; s += 10) { const k = document.createElement("div"); k.className = "tick"; k.style.left = (s / D * 100) + "%"; k.textContent = s + "s"; tl.appendChild(k); }
+  const h = document.createElement("div"); h.className = "head"; h.id = "head"; tl.appendChild(h);
+}
+
+function render() {
+  if (!st) return;
+  if (!built) build();
+  buildTimeline();
+  const drift = window.__SNAPSHOT__ ? 0 : Date.now() - recvAt, running = st.phase !== "done" && !st.error;
+  const now = st.now + drift;
+  const pct = st.totalFrames ? Math.min(100, st.frame / st.totalFrames * 100) : 0;
+  $("pct").textContent = pct.toFixed(pct < 10 ? 1 : 0); $("bar").style.width = pct + "%"; $("arc").style.strokeDashoffset = 465 * (1 - pct / 100);
+  const eta = st.etaMs != null && running ? Math.max(0, st.etaMs - drift) : (st.phase === "done" ? 0 : null);
+  $("eta").textContent = st.error ? "HATA" : st.phase === "done" ? "00:00" : fmt(eta);
+  $("finish").textContent = st.phase === "done" ? "tamamlandı" : (eta != null ? new Date(Date.now() + eta).toLocaleTimeString("tr-TR") : "hesaplanıyor…");
+  $("frame").textContent = `${st.frame} / ${st.totalFrames || "?"}`;
+  $("fps").textContent = st.fpsNow ? st.fpsNow.toFixed(1) + " kare/sn" : "—";
+  $("elapsed").textContent = fmt((st.phase === "done" || st.error ? st.updated : now) - st.startedAt);
+  const D = st.meta ? st.meta.duration : 0;
+  $("vt").textContent = `${(st.t || 0).toFixed(1)} / ${D} s`;
+
+  const title = st.meta ? (st.meta.title || st.meta.id) : st.target;
+  $("title").textContent = title;
+  $("sub").textContent = `${st.aspect} · ${st.fps} fps${D ? " · " + D + " sn" : ""}${st.meta && st.meta.bgm ? " · " + st.meta.bgm : ""} → ${st.outMp4}`;
+  const pill = $("phasePill"); pill.className = "pill " + (st.error ? "err" : st.phase === "done" ? "done" : "run");
+  pill.textContent = st.error ? "hata" : st.phase === "done" ? "bitti" : ({ qa:"denetim", tts:"ses", mix:"mix", render:"render", mux:"birleştirme" }[st.phase] || st.phase);
+  $("live").className = "live" + (Date.now() - recvAt > 4000 && running ? " off" : "");
+
+  // stages
+  const order = STAGES.map((s) => s[0]), cur = order.indexOf(st.phase === "done" ? "done" : st.phase);
+  STAGES.forEach(([k], i) => {
+    const el = $("st_" + k), doneAt = st.stageDone[k], startAt = st.stageAt[k];
+    const isDone = k === "done" ? st.phase === "done" : (doneAt != null || i < cur);
+    el.className = "stage " + (isDone ? "done" : i === cur ? "active" : "todo");
+    el.querySelector(".dot").textContent = isDone ? "✓" : "";
+    if (k === "render") $("d_" + k).textContent = st.renderStartedAt ? fmt((isDone ? (doneAt || st.updated) : now) - st.renderStartedAt) : "";
+    else if (startAt && doneAt) $("d_" + k).textContent = ((doneAt - startAt) / 1000).toFixed(1) + " sn";
+    else if (startAt && i === cur) $("d_" + k).textContent = "sürüyor…";
+  });
+  $("err").textContent = st.error || "";
+
+  // timeline + caption
+  if (D) {
+    const head = $("head"); if (head) head.style.left = (Math.min(1, (st.t || 0) / D) * 100) + "%";
+    (st.meta.chapters || []).forEach((c, i) => { const s = $("seg" + i); if (s) s.classList.toggle("on", st.t >= c.start && st.t < c.end); });
+    const cue = (st.meta.captions || []).find((c) => st.t >= c.start && st.t < c.end);
+    $("cap").textContent = cue ? cue.text : "…";
+  }
+  // preview
+  if (st.hasPreview && st.frame !== lastPrevFrame && (st.frame - lastPrevFrame >= 15 || st.phase === "done")) {
+    lastPrevFrame = st.frame; $("prev").src = window.__previewSrc || ("/preview.jpg?" + st.frame); $("prev").style.display = "block"; $("prevEmpty").style.display = "none";
+  }
+  $("log").innerHTML = st.log.slice().reverse().map((l) => `<div><b>[${fmt(l.at)}]</b> ${l.m.replace(/</g,"&lt;")}</div>`).join("");
+}
+
+if (window.__SNAPSHOT__) {                       // static snapshot: no server, state + preview are inlined
+  st = window.__SNAPSHOT__.state; recvAt = Date.now(); st.now = Date.now();
+  if (window.__SNAPSHOT__.preview) { window.__previewSrc = window.__SNAPSHOT__.preview; }
+  document.title = "Render Paneli (anlık görüntü)";
+  render(); $("live").className = "live off";
+  $("sub").textContent += "  ·  ANLIK GÖRÜNTÜ " + new Date(window.__SNAPSHOT__.taken).toLocaleTimeString("tr-TR");
+} else {
+  const es = new EventSource("/events");
+  es.onmessage = (e) => { st = JSON.parse(e.data); recvAt = Date.now(); render(); };
+  es.onerror = () => { $("live").className = "live off"; };
+  setInterval(render, 200);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>mapfx — Harita Efekt Kütüphanesi (demo)</title>
+</head>
+<body>
+<script type="module">
+import { ExplainerStage } from "/core/runtime/stage.js";
+import { TAU, clamp, lerp, smoothstep, smootherstep, withAlpha } from "/core/runtime/motion.js";
+import { UNIT, LON0, LAT_TOP, COARSE } from "/projects/osmanli/geo.js";
+import * as fx from "/core/runtime/mapfx.js";
+import { sfxTimeline } from "/core/runtime/mapfx-sfx.js";
+
+/* One scene per effect. Every scene is only a call into core/runtime/mapfx.js — swap the geography and the
+   words and the same effect tells any other story. Times are seconds; each scene is ~1.9 s. */
+const D = 1.9, T0 = 2.2;
+const SCENES = [
+  { id: "hookX",      tr: "Kırmızı X ile açılış",          cam: [27, 41, 34] },
+  { id: "glowRegion", tr: "Parlayan bölge vurgusu",        cam: [35, 39, 46] },
+  { id: "dimOutside", tr: "Konu dışını karartma",          cam: [13, 42, 36] },
+  { id: "flowRoute",  tr: "Akan rota çizgisi",             cam: [20, 43.5, 42] },
+  { id: "measure",    tr: "Ölçü oku",                      cam: [22, 44.5, 40] },
+  { id: "borderLine", tr: "Sınır çizgisi, yatık ülke adı, eğri yazı", cam: [21.5, 41.2, 46] },
+  { id: "thick",      tr: "Kalın sınır ve sancak rozeti",  cam: [17, 47.5, 100] },
+  { id: "hatchFill",  tr: "Taramalı dolgu",                cam: [26, 39, 40] },
+  { id: "flagFill",   tr: "Bayrak dokulu dolgu",           cam: [6, 43, 34] },
+  { id: "bannerBadge",tr: "Sancak rozetleri",              cam: [22, 44, 40] },
+  { id: "charBadge",  tr: "Ülke şeklinde karakter rozeti", cam: [18, 44.8, 46] },
+  { id: "narrator",   tr: "Çizgi anlatıcı",                cam: [26, 41, 30] },
+  { id: "cloudLayer", tr: "Hareketli bulutlar",            cam: [22, 44, 44] },
+  { id: "fillRegions",tr: "Her ülke kendi rengi",          cam: [22, 44, 46] },
+  { id: "continents", tr: "Kıta bütünü renklendirme",      cam: [20, 36, 20] },
+  { id: "shotAt",     tr: "Hızlı kesme ritmi",             cam: [22, 42, 30] },
+  { id: "dangerRoute",tr: "Kırmızı tehlike rotası",        cam: [20, 42.5, 40] },
+  { id: "terrain",    tr: "Arazi gölgelendirmesi",         cam: [24, 41, 40] },
+  { id: "arrow",      tr: "Yönlendirme oku",               cam: [18.1, 42.7, 120] },
+  { id: "sticky",     tr: "Not etiketleri",                cam: [25, 42, 44] },
+  { id: "shipRoute",  tr: "Noktalı rota ve gemi",          cam: [20, 40, 44] },
+  { id: "flightArc",  tr: "Uçuş yayı (elçi / haraç)",      cam: [21, 44, 44] },
+].map((s, i) => ({ ...s, a: T0 + i * D, b: T0 + (i + 1) * D }));
+const DURATION = T0 + SCENES.length * D + 2.4;
+
+const stage = new ExplainerStage({
+  id: "mapfx-demo",
+  title: "mapfx — Harita Efekt Kütüphanesi",
+  duration: DURATION, fps: 30, bg: "#091921",
+  chapters: [{ start: 0, end: T0, title: "Giriş" }, ...SCENES.map((s) => ({ start: s.a, end: s.b, title: s.id })), { start: SCENES.at(-1).b, end: DURATION, title: "Kullanım" }],
+  captions: [],
+  // sounds come from the effect→sound table derived from the reference videos (core/runtime/mapfx-sfx.js)
+  events: [...sfxTimeline(SCENES.map((s) => ({ id: s.id, t: s.a, count: { fillRegions: 8, flagFill: 3, bannerBadge: 3, charBadge: 2, shotAt: 3, sticky: 2 }[s.id] || 1 }))), { t: DURATION - 2.2, sfx: "chime", gain: 0.6 }],
+});
+stage.meta.bgm = "docu_drone";
+stage.meta.lang = "tr";
+
+const S = smoothstep, E = smootherstep;
+const PAPER = "#f4ebd4", LAND = "#dbc39a", SEA0 = "#0d2c39", SEA1 = "#061219", GOLD = "#ffda36", RED = "#ff4a32", ICE = "#71e9ed";
+const SANS = '"Helvetica Neue", Arial, sans-serif', SERIF = 'Georgia, "Times New Roman", serif', MONO = '"SFMono-Regular", Menlo, "Courier New", monospace';
+const ctx = stage.ctx;
+
+/* projection (same baked Natural Earth module as the other map films) */
+const merc = (lat) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) * (180 / Math.PI);
+const MTOP = merc(LAT_TOP), wx = (lon) => (lon - LON0) * UNIT, wy = (lat) => (MTOP - merc(lat)) * UNIT;
+const land = new Map(COARSE.map((c) => [c.n, new Path2D(c.d)]));
+const R = (names) => fx.regionOf(COARSE, names);
+
+const REG = {
+  turkey: R("Turkey"), greece: R("Greece"), italy: R("Italy"), spain: R("Spain"), france: R("France"),
+  ottoman: R(["Turkey", "Greece", "Bulgaria", "Macedonia", "Albania", "Serbia", "Kosovo", "Montenegro", "Bosnia and Herz.", "Syria", "Lebanon", "Israel", "Palestine", "Jordan", "Iraq", "Egypt", "Libya", "Tunisia", "Algeria", "Cyprus"]),
+  balkans: R(["Greece", "Bulgaria", "Macedonia", "Albania", "Serbia", "Kosovo", "Montenegro", "Bosnia and Herz.", "Croatia", "Romania", "Hungary"]),
+  europe: R(["France", "Spain", "Italy", "Germany", "Poland", "Romania", "Hungary", "Austria", "Czechia", "Slovakia", "Croatia", "Serbia", "Bulgaria", "Greece", "Switzerland", "Belgium", "Netherlands", "Ukraine", "Portugal", "United Kingdom"]),
+  africa: R(["Egypt", "Libya", "Tunisia", "Algeria", "Morocco", "Mali", "Niger", "Chad", "Sudan", "Mauritania"]),
+  asia: R(["Turkey", "Syria", "Iraq", "Iran", "Saudi Arabia", "Georgia", "Azerbaijan", "Armenia", "Jordan", "Israel", "Lebanon"]),
+};
+const BAL = [["Greece", "#e8743b"], ["Bulgaria", "#4f7fd6"], ["Serbia", "#d94a4a"], ["Romania", "#37b8a7"], ["Hungary", "#f2b43a"], ["Croatia", "#8a63d2"], ["Bosnia and Herz.", "#4aa86b"], ["Albania", "#d6568f"]];
+
+/* camera: eased move between scene cameras (lon, lat, scale) */
+const camOf = (t) => {
+  const pts = [{ a: 0, c: [22, 42, 22] }, ...SCENES.map((s) => ({ a: s.a, c: s.cam })), { a: SCENES.at(-1).b, c: [20, 41, 26] }];
+  let i = 0; for (let k = 0; k < pts.length; k++) if (t >= pts[k].a) i = k;
+  const cur = pts[i], prev = pts[Math.max(0, i - 1)], u = E(cur.a, cur.a + 0.7, t);
+  const c = cur.c.map((v, j) => lerp(prev.c[j], v, i === 0 ? 1 : u));
+  return { lon: c[0], lat: c[1], k: c[2] };
+};
+let cam = null;
+const kScale = (st) => cam.k * (st.isPortrait ? 1 : 1.3);
+const toScreen = (lon, lat, st) => { const s = kScale(st) / UNIT; return [st.W / 2 + (wx(lon) - wx(cam.lon)) * s, st.H / 2 + (st.isPortrait ? 40 : 0) + (wy(lat) - wy(cam.lat)) * s]; };
+const world = (st, fn) => {
+  const s = kScale(st) / UNIT;
+  ctx.save(); ctx.translate(st.W / 2, st.H / 2 + (st.isPortrait ? 40 : 0)); ctx.scale(s, s); ctx.translate(-wx(cam.lon), -wy(cam.lat));
+  fn(1 / s); ctx.restore();
+};
+const sc = (id) => SCENES.find((s) => s.id === id);
+const local = (id, t) => { const s = sc(id); return { on: t >= s.a - 0.02 && t < s.b, p: clamp((t - s.a) / D, 0, 1), l: t - s.a, a: s.a }; };
+
+/* ───────────── base map ───────────── */
+function baseMap(t, st) {
+  const g = ctx.createLinearGradient(0, 0, 0, st.H); g.addColorStop(0, SEA0); g.addColorStop(1, SEA1);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, st.W, st.H);
+  world(st, (px) => {
+    ctx.lineJoin = "round";
+    for (const [w, a] of [[40, 0.07], [22, 0.09], [10, 0.12]]) { ctx.lineWidth = px * w; ctx.strokeStyle = `rgba(113,233,237,${a})`; for (const c of COARSE) ctx.stroke(land.get(c.n)); }
+    ctx.fillStyle = LAND; for (const c of COARSE) ctx.fill(land.get(c.n), "evenodd");
+    ctx.lineWidth = px * 1.1; ctx.strokeStyle = "rgba(20,36,42,0.5)"; for (const c of COARSE) ctx.stroke(land.get(c.n));
+  });
+}
+
+/* ───────────── per-scene effects (each one is a call into mapfx) ───────────── */
+const P = (lon, lat, st) => toScreen(lon, lat, st);
+const EFFECTS = {
+  hookX(t, st, { p, l }) { const [x, y] = P(28.9, 41.0, st); fx.hookX(ctx, { x, y, p: E(0, 0.5, p), t, size: st.isPortrait ? 70 : 56 }); },
+  glowRegion(t, st, { p, l }) { world(st, (px) => fx.glowRegion(ctx, REG.turkey, { p: S(0, 0.25, p), px, color: "#ffd23a", t })); },
+  dimOutside(t, st, { p }) { world(st, (px) => { fx.dimOutside(ctx, REG.italy, { p: S(0, 0.2, p), px }); }); },
+  flowRoute(t, st, { p, l }) {
+    const pts = [[12.3, 45.4], [15.5, 42.8], [19.5, 40.2], [24, 38.3], [28.9, 41.0]].map(([lo, la]) => P(lo, la, st));
+    fx.flowRoute(ctx, pts, { p: E(0, 0.7, p), t, color: GOLD, width: st.isPortrait ? 9 : 7 });
+  },
+  measure(t, st, { p }) {
+    const a = P(28.9, 41.0, st), b = P(16.4, 48.2, st);
+    fx.measure(ctx, a, b, { p: E(0, 0.5, p), label: "1.200 km", size: st.isPortrait ? 40 : 32 });
+  },
+  borderLine(t, st, { p }) {
+    const evros = [[26.6, 42.0], [26.35, 41.7], [26.2, 41.3], [26.1, 41.0], [26.0, 40.8]].map(([lo, la]) => P(lo, la, st));
+    fx.borderLine(ctx, evros, { p: E(0, 0.45, p), width: st.isPortrait ? 8 : 6 });
+    const [gx, gy] = P(22.2, 39.4, st), [tx, ty] = P(30.6, 38.9, st);
+    fx.groundLabel(ctx, "YUNANİSTAN", gx, gy, { size: st.isPortrait ? 40 : 32, p: S(0.2, 0.5, p), color: "#fff6dd" });
+    fx.groundLabel(ctx, "TÜRKİYE", tx, ty, { size: st.isPortrait ? 46 : 36, p: S(0.3, 0.6, p), color: "#fff6dd", angle: 0.05 });
+    const adr = [[13.5, 43.6], [15.4, 42.2], [17.6, 41.3], [18.9, 40.2]].map(([lo, la]) => P(lo, la, st));
+    fx.curvedLabel(ctx, "ADRİYATİK", adr, { size: st.isPortrait ? 36 : 28, p: S(0.4, 0.75, p), color: "#cfeeff", offset: st.isPortrait ? 52 : 40 });
+  },
+  thick(t, st, { p }) {
+    const b = [[16.85, 48.0], [17.1, 47.55], [16.6, 47.0], [16.4, 46.6]].map(([lo, la]) => P(lo, la, st));
+    fx.borderLine(ctx, b, { p: E(0, 0.45, p), thick: true, width: st.isPortrait ? 8 : 6 });
+    const [ax, ay] = P(15.2, 47.6, st), [hx, hy] = P(18.6, 47.2, st);
+    fx.bannerBadge(ctx, ax, ay, { w: 110, h: 70, bands: ["#d52b1e", "#ffffff", "#d52b1e"], t, p: S(0.3, 0.6, p) });
+    fx.bannerBadge(ctx, hx, hy, { w: 110, h: 70, bands: ["#c8102e", "#ffffff", "#2f8f4f"], t, p: S(0.4, 0.7, p), tilt: 0.06 });
+  },
+  hatchFill(t, st, { p }) { world(st, (px) => { ctx.save(); ctx.globalAlpha = S(0, 0.3, p); fx.hatchFill(ctx, REG.ottoman, { base: "#a9332a", color: "#ffe9c4", alpha: 0.42, spacing: 10, px, t, drift: 14 }); ctx.restore(); }); },
+  flagFill(t, st, { p }) {
+    world(st, (px) => {
+      fx.flagFill(ctx, REG.italy, { bands: ["#2f8f4f", "#ffffff", "#c8102e"], dir: "v", px, p: S(0, 0.3, p) });
+      fx.flagFill(ctx, REG.spain, { bands: ["#c8102e", "#ffc400", "#c8102e"], dir: "h", px, p: S(0.15, 0.45, p) });
+      fx.flagFill(ctx, REG.france, { bands: ["#1f3f9a", "#ffffff", "#c8102e"], dir: "v", px, p: S(0.3, 0.6, p) });
+    });
+  },
+  bannerBadge(t, st, { p }) {
+    const spots = [[20.9, 44.8, ["#c8102e", "#1f3f9a", "#ffffff"], "h"], [25.4, 45.0, ["#1f3f9a", "#ffd23a", "#c8102e"], "v"], [17.3, 44.1, ["#1f3f9a", "#ffffff"], "h"]];
+    spots.forEach(([lo, la, bands, dir], i) => { const [x, y] = P(lo, la, st); fx.bannerBadge(ctx, x, y, { w: 100, h: 64, bands, dir, emblem: i === 2 ? "star" : null, t, p: S(i * 0.2, i * 0.2 + 0.3, p) }); });
+  },
+  charBadge(t, st, { p }) {
+    const [x, y] = P(12.3, 43.3, st); fx.charBadge(ctx, { x, y, r: st.isPortrait ? 70 : 56, icon: "knight", label: "VENEDİK", region: REG.italy, color: "#f4ebd4", p: S(0, 0.35, p), t });
+    const [x2, y2] = P(23.8, 46.4, st); fx.charBadge(ctx, { x: x2, y: y2, r: st.isPortrait ? 56 : 46, icon: "merchant", label: "ERDEL", ribbon: "#6a3fc8", p: S(0.3, 0.65, p), t });
+  },
+  narrator(t, st, { p }) {
+    const s = st.isPortrait ? 230 : 190;
+    fx.narrator(ctx, { x: st.W * 0.22, y: st.safe.bottom - (st.isPortrait ? 330 : 200), who: "bilge", size: s, t, p: S(0, 0.3, p), line: "Haraç mı dediniz?" });
+    fx.narrator(ctx, { x: st.W * 0.8, y: st.safe.bottom - (st.isPortrait ? 330 : 200), who: "janissary", size: s * 0.8, t: t + 1, p: S(0.35, 0.65, p), flip: true });
+  },
+  cloudLayer(t, st, { p }) { ctx.save(); ctx.globalAlpha = S(0, 0.2, p) * (1 - S(0.9, 1, p)); fx.cloudLayer(ctx, { W: st.W, H: st.H, t, count: 11, seed: 21, wind: 40, scale: st.isPortrait ? 2.0 : 1.5, alpha: 0.95, area: [0, 0.18, 1, 0.55] }); ctx.restore(); },
+  fillRegions(t, st, { p }) { world(st, (px) => fx.fillRegions(ctx, BAL.map(([n, c]) => ({ region: R(n), color: c })), { px, p: E(0, 0.8, p), alpha: 0.9 })); },
+  continents(t, st, { p }) { world(st, (px) => fx.fillRegions(ctx, [{ region: REG.europe, color: "#4f7fd6" }, { region: REG.africa, color: "#e8943b" }, { region: REG.asia, color: "#c9547e" }], { px, p: E(0, 0.8, p), alpha: 0.85, stagger: 0.25 })); },
+  shotAt(t, st, { p, l, a }) {
+    const cuts = [0, 0.62, 1.24], shot = fx.shotAt(l, cuts, D);
+    const targets = [[27.5, 41.2, 60], [16.4, 48.0, 60], [12.3, 45.4, 60]], tg = targets[shot.i];
+    const [x, y] = P(tg[0], tg[1], st); fx.hookX(ctx, { x, y, p: 1, t, size: 46 });
+    fx.cutFlash(ctx, st.W, st.H, shot.local);
+  },
+  dangerRoute(t, st, { p }) {
+    const pts = [[12.3, 45.4], [15.5, 42.8], [19.5, 40.2], [24, 38.3], [28.9, 41.0]].map(([lo, la]) => P(lo, la, st));
+    fx.flowRoute(ctx, pts, { p: E(0, 0.6, p), t, color: RED, width: 10 });
+  },
+  terrain(t, st, { p }) { world(st, (px) => { fx.terrain(ctx, REG.balkans, { seed: 5, alpha: 0.85, p: S(0, 0.3, p), tiles: 1 }); fx.terrain(ctx, REG.turkey, { seed: 9, alpha: 0.85, p: S(0.1, 0.4, p), tiles: 1 }); }); },
+  arrow(t, st, { p }) { const [x, y] = P(18.1, 42.65, st); fx.arrow(ctx, [x - 210, y - 240], [x - 10, y - 18], { p: E(0, 0.5, p), t, bend: 0.18, width: 13, head: 40 }); },
+  sticky(t, st, { p }) {
+    const [x, y] = P(21.0, 43.5, st); fx.sticky(ctx, "KÂĞIT ÜSTÜNDE", x, y, { p: S(0, 0.3, p), size: st.isPortrait ? 36 : 28 });
+    const [x2, y2] = P(26.5, 40.2, st); fx.sticky(ctx, "EN AZ 12", x2, y2, { p: S(0.3, 0.6, p), size: st.isPortrait ? 40 : 30, color: "#7be0b5", angle: 0.06 });
+  },
+  shipRoute(t, st, { p }) {
+    const pts = [[12.3, 45.2], [14.5, 43.0], [18.5, 40.3], [22.8, 36.9], [26.8, 37.5], [28.9, 40.9]].map(([lo, la]) => P(lo, la, st));
+    fx.shipRoute(ctx, pts, { p: E(0, 0.85, p), t, icon: "ship", size: st.isPortrait ? 120 : 90 });
+  },
+  flightArc(t, st, { p }) { fx.flightArc(ctx, P(16.4, 48.2, st), P(28.9, 41.0, st), { p: E(0, 0.75, p), t, icon: "scroll", size: st.isPortrait ? 100 : 76, color: "#fff6dd" }); },
+};
+
+/* ───────────── UI ───────────── */
+function ui(t, st) {
+  const p = st.isPortrait, cx = st.W / 2;
+  if (t < T0) {
+    const a = S(0, 0.5, t) * (1 - S(T0 - 0.4, T0, t));
+    ctx.save(); ctx.globalAlpha = 0.86 * a; ctx.fillStyle = "#061219"; ctx.fillRect(0, 0, st.W, st.H); ctx.restore();
+    st.drawText("HARİTA EFEKT KÜTÜPHANESİ", cx, p ? 330 : 200, { size: p ? 28 : 24, weight: 700, family: MONO, color: GOLD, align: "center", letterSpacing: 5, alpha: a, maxWidth: st.safe.w, role: "kicker" });
+    st.drawText("mapfx", cx, p ? 440 : 300, { size: p ? 150 : 120, weight: 900, family: '"Arial Black","Helvetica Neue",Arial,sans-serif', color: PAPER, align: "center", baseline: "middle", alpha: a, strokeColor: "rgba(6,18,25,0.8)", strokeWidth: 8, maxWidth: st.safe.w, role: "title" });
+    st.drawText(`${SCENES.length} efekt · her konuya uyarlanır`, cx, p ? 560 : 390, { size: p ? 34 : 28, weight: 500, family: SERIF, style: "italic", color: PAPER, align: "center", alpha: a, maxWidth: st.safe.w, role: "body" });
+    return;
+  }
+  const end = SCENES.at(-1).b;
+  if (t >= end) {
+    const a = S(end, end + 0.5, t);
+    st.drawText("KONUYA GÖRE KULLAN", cx, p ? st.H * 0.4 : st.H * 0.36, { size: p ? 28 : 24, weight: 700, family: MONO, color: GOLD, align: "center", letterSpacing: 5, alpha: a, maxWidth: st.safe.w, role: "kicker" });
+    st.drawText("core/runtime/mapfx.js", cx, p ? st.H * 0.47 : st.H * 0.46, { size: p ? 54 : 46, weight: 800, family: MONO, color: PAPER, align: "center", baseline: "middle", alpha: a, strokeColor: "rgba(6,18,25,0.8)", strokeWidth: 6, maxWidth: st.safe.w, role: "title" });
+    st.drawText("import * as fx from './mapfx.js'", cx, p ? st.H * 0.54 : st.H * 0.56, { size: p ? 28 : 24, weight: 500, family: MONO, color: "rgba(244,235,212,0.85)", align: "center", alpha: a, maxWidth: st.safe.w, role: "body" });
+    return;
+  }
+  const s = SCENES.find((q) => t >= q.a && t < q.b) || SCENES.at(-1), idx = SCENES.indexOf(s) + 1;
+  const a = S(s.a, s.a + 0.25, t) * (1 - S(s.b - 0.2, s.b, t)), y = st.safe.bottom - (p ? 40 : 14);
+  ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = "rgba(8,22,30,0.9)"; ctx.beginPath(); ctx.roundRect(st.safe.left, y - (p ? 150 : 110), st.safe.w, p ? 160 : 118, 18); ctx.fill();
+  ctx.strokeStyle = withAlpha(GOLD, 0.8); ctx.lineWidth = 3; ctx.stroke(); ctx.restore();
+  st.drawText(s.tr, cx, y - (p ? 96 : 70), { size: p ? 38 : 32, weight: 800, family: SANS, color: PAPER, align: "center", baseline: "middle", alpha: a, maxWidth: st.safe.w - 48, role: "body" });
+  st.drawText(`fx.${s.id}()`, cx, y - (p ? 36 : 28), { size: p ? 28 : 24, weight: 700, family: MONO, color: GOLD, align: "center", baseline: "middle", alpha: a, maxWidth: st.safe.w - 48, role: "body" });
+  ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = "rgba(8,22,30,0.9)"; ctx.beginPath(); ctx.roundRect(st.safe.right - (p ? 130 : 120), st.safe.top + (p ? 40 : -12), p ? 130 : 120, p ? 56 : 46, 12); ctx.fill(); ctx.restore();
+  st.drawText(`${idx} / ${SCENES.length}`, st.safe.right - 14, st.safe.top + (p ? 68 : 11), { size: p ? 26 : 22, weight: 700, family: MONO, color: GOLD, align: "right", alpha: a, role: "kicker" });
+}
+
+stage.start((t, st) => {
+  cam = camOf(t);
+  // the "cuts" scene punches the whole camera in and swaps targets every ~0.6 s
+  const cs = sc("shotAt");
+  if (t >= cs.a && t < cs.b) {
+    const shot = fx.shotAt(t - cs.a, [0, 0.62, 1.24], D), tg = [[27.5, 41.2], [16.4, 48.0], [12.3, 45.4]][shot.i];
+    cam = { lon: tg[0], lat: tg[1], k: 58 * fx.punchZoom(shot.local, { amount: 0.12 }) };
+  }
+  baseMap(t, st);
+  for (const s of SCENES) { const L = local(s.id, t); if (L.on) EFFECTS[s.id](t, st, L); }
+  ui(t, st);
+});
+</script>
+</body>
+</html>

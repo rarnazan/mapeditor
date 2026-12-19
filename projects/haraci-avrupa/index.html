@@ -1,0 +1,442 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Osmanlı'ya Vergi Ödeyen Kaç Avrupa Devleti Vardı?</title>
+</head>
+<body>
+<script type="module">
+import { ExplainerStage } from "/core/runtime/stage.js";
+import { TAU, clamp, lerp, smoothstep, smootherstep, withAlpha } from "/core/runtime/motion.js";
+import { UNIT, LON0, LAT_TOP, COARSE } from "/projects/osmanli/geo.js";
+import { regionOf, glowRegion, hatchFill, flowRoute, curvePts, drawIcon } from "/core/runtime/mapfx.js";
+import { MapCamera, pointAlong } from "/core/runtime/mapcam.js";
+import { sfxTimeline } from "/core/runtime/mapfx-sfx.js";
+import { hooks as HK, pickHook } from "/core/runtime/mapfx-hooks.js";
+
+const NARRATION = "Avrupa haritasını açsak, Osmanlı'ya vergi ödeyen kaç devlet sayardık? Cevap: en az on iki. Önce Balkanlar. Tırnova'daki Bulgar çarı 1371'de haraca bağlandı, iki yıl sonra Bizans imparatoru da. Sırp Despotluğu geldi, Bosna kralı yılda yirmi beş bin duka ödedi. Tuna boyunda üç prenslik vardı: Eflak, Boğdan ve Erdel. Kendi voyvodalarıyla yönetiliyorlardı, ama her yıl İstanbul'a haraç gönderiyorlardı. Dubrovnik, yılda on iki bin beş yüz duka vererek ticaret ayrıcalığı aldı. Ege'de Cenevizli Sakız ve Naksos Dukalığı sıraya girdi. Venedik bile, Zakintos için haraç ödedi. En şaşırtıcısı Viyana: 1547'den sonra Habsburglar yılda otuz bin duka verdi. Toplam on iki devlet. Osmanlı yalnızca fethederek değil, vergiyle de büyüdü.";
+
+/* The twelve tributary states, in the order the narration names them (t0 = word-aligned reveal time). */
+const STATES = [
+  { id: 1,  chip: "BULGAR ÇARLIĞI", kind: "devlet",   lon: 25.65, lat: 43.08, t0: 11.45, sink: "edirne" },
+  { id: 2,  chip: "BİZANS", kind: "devlet",    lon: 28.98, lat: 41.01, t0: 15.28, sink: "edirne" },
+  { id: 3,  chip: "SIRP DESPOTLUĞU", kind: "devlet", lon: 20.93, lat: 44.66, t0: 17.65, sink: "edirne" },
+  { id: 4,  chip: "BOSNA KRALLIĞI", kind: "devlet",     lon: 17.27, lat: 44.34, t0: 19.21, sink: "edirne", cdy: 58 },
+  { id: 5,  chip: "EFLAK", kind: "prenslik",     lon: 25.46, lat: 44.93, t0: 24.88, sink: "istanbul" },
+  { id: 6,  chip: "BOĞDAN", kind: "prenslik",    lon: 26.26, lat: 47.65, t0: 25.45, sink: "istanbul" },
+  { id: 7,  chip: "ERDEL", kind: "prenslik",     lon: 23.57, lat: 46.07, t0: 26.01, sink: "istanbul" },
+  { id: 8,  chip: "DUBROVNİK", kind: "devlet", lon: 18.09, lat: 42.65, t0: 33.56, sink: "istanbul" },
+  { id: 9,  chip: "CENEVİZ", kind: "devlet",     lon: 26.14, lat: 38.37, t0: 40.17, sink: "istanbul" },
+  { id: 10, chip: "NAKSOS DUKALIĞI", kind: "devlet",    lon: 25.38, lat: 37.10, t0: 40.79, sink: "istanbul" },
+  { id: 11, chip: "VENEDİK", kind: "devlet",   lon: 12.33, lat: 45.44, t0: 43.60, sink: "istanbul" },
+  { id: 12, chip: "AVUSTURYA", kind: "devlet",    lon: 16.37, lat: 48.21, t0: 48.58, sink: "istanbul" },
+];
+const REGION_OF = { 1: "Bulgaria", 3: "Serbia", 4: "Bosnia and Herz.", 12: "Austria" };   // tributaries with a modern-map outline to light up
+const SINKS = { edirne: [26.56, 41.68], istanbul: [28.98, 41.01] };
+const TOTAL_T = 54.1;
+
+const stage = new ExplainerStage({
+  id: "haraci-avrupa",
+  title: "Osmanlı'ya Vergi Ödeyen Kaç Avrupa Devleti Vardı?",
+  duration: 62.4, fps: 30, bg: "#091921",
+  chapters: [
+    { start: 0, end: 8, title: "Soru" },
+    { start: 8, end: 23, title: "Balkanlar" },
+    { start: 23, end: 33, title: "Tuna" },
+    { start: 33, end: 47.5, title: "Adriyatik ve Ege" },
+    { start: 47.5, end: 54, title: "Viyana" },
+    { start: 54, end: 62.4, title: "Toplam: 12" },
+  ],
+  captions: [
+    { start: 0.10, end: 1.95, text: "Avrupa haritasını açsak," },
+    { start: 2.00, end: 4.75, text: "Osmanlı'ya vergi ödeyen kaç devlet sayardık?" },
+    { start: 5.65, end: 7.50, text: "Cevap: en az on iki." },
+    { start: 8.30, end: 9.60, text: "Önce Balkanlar." },
+    { start: 10.50, end: 14.40, text: "Tırnova'daki Bulgar çarı 1371'de haraca bağlandı," },
+    { start: 14.50, end: 16.60, text: "iki yıl sonra Bizans imparatoru da." },
+    { start: 17.60, end: 19.10, text: "Sırp Despotluğu geldi," },
+    { start: 19.15, end: 21.75, text: "Bosna kralı yılda yirmi beş bin duka ödedi." },
+    { start: 22.60, end: 24.75, text: "Tuna boyunda üç prenslik vardı:" },
+    { start: 24.80, end: 26.60, text: "Eflak, Boğdan ve Erdel." },
+    { start: 27.50, end: 29.85, text: "Kendi voyvodalarıyla yönetiliyorlardı," },
+    { start: 29.90, end: 32.55, text: "ama her yıl İstanbul'a haraç gönderiyorlardı." },
+    { start: 33.50, end: 36.20, text: "Dubrovnik, yılda on iki bin beş yüz duka" },
+    { start: 36.25, end: 38.00, text: "vererek ticaret ayrıcalığı aldı." },
+    { start: 39.00, end: 40.65, text: "Ege'de Cenevizli Sakız" },
+    { start: 40.70, end: 42.55, text: "ve Naksos Dukalığı sıraya girdi." },
+    { start: 43.55, end: 46.35, text: "Venedik bile, Zakintos için haraç ödedi." },
+    { start: 47.35, end: 49.10, text: "En şaşırtıcısı Viyana:" },
+    { start: 49.15, end: 51.55, text: "1547'den sonra Habsburglar" },
+    { start: 51.60, end: 53.05, text: "yılda otuz bin duka verdi." },
+    { start: 54.05, end: 55.65, text: "Toplam on iki devlet." },
+    { start: 56.55, end: 59.05, text: "Osmanlı yalnızca fethederek değil," },
+    { start: 59.10, end: 60.35, text: "vergiyle de büyüdü." },
+  ],
+  events: [
+    { t: 5.70, sfx: "stamp" }, { t: 5.75, sfx: "sub_drop" },
+    ...STATES.map((s) => ({ t: s.t0, sfx: "pop", gain: 0.9 })),
+    { t: 53.4, sfx: "riser" }, { t: 54.10, sfx: "stamp" }, { t: 54.15, sfx: "sub_drop" }, { t: 54.3, sfx: "chime", gain: 0.6 },
+    { t: 60.5, sfx: "chime", gain: 0.5 },
+    // library cues (core/runtime/mapfx-sfx.js): camera moves, region glows, and one tribute route per group (whooshes stay rare)
+    ...sfxTimeline([
+      { id: "hook_" + pickHook("Osmanlı'ya vergi ödeyen kaç Avrupa devleti vardı?")[0].id, t: 0.1 },
+      { id: "dive", t: 8.2 }, { id: "dive", t: 34.0 }, { id: "dive", t: 39.2 }, { id: "reveal", t: 44.0 }, { id: "pullBack", t: 55.0 },
+      ...STATES.filter((d) => REGION_OF[d.id]).map((d) => ({ id: "glowRegion", t: d.t0 + 0.05 })),
+      ...[1, 5, 8, 12].map((i) => ({ id: "flowRoute", t: STATES[i - 1].t0 + 0.9 })),
+    ]),
+  ],
+});
+stage.meta.bgm = "docu_drone";
+stage.meta.lang = "tr";
+stage.meta.narration = NARRATION;
+
+const S = smoothstep, E = smootherstep;
+const INK = "#14242a", PAPER = "#f4ebd4", LAND = "#dbc39a", SEA0 = "#0d2c39", SEA1 = "#061219";
+const GOLD = "#ffda36", RED = "#ff4a32", ICE = "#71e9ed", OTT = "#a9332a";
+const HEAVY = '"Arial Black", "Helvetica Neue", Arial, sans-serif';
+const SANS = '"Helvetica Neue", Arial, sans-serif';
+const SERIF = 'Georgia, "Times New Roman", serif';
+const MONO = '"SFMono-Regular", Menlo, "Courier New", monospace';
+const ctx = stage.ctx;
+
+/* ───────────── projection / geometry (same baked Natural Earth module as the Osmanlı film) ───────────── */
+const merc = (lat) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) * (180 / Math.PI);
+const MTOP = merc(LAT_TOP);
+const wx = (lon) => (lon - LON0) * UNIT;
+const wy = (lat) => (MTOP - merc(lat)) * UNIT;
+const REGIONS = {};
+const land = new Map(COARSE.map((c) => [c.n, new Path2D(c.d)]));
+
+/* Ottoman core around 1550, drawn as the reference body the tributaries sit around. [name, share] */
+const CORE = ["Turkey", "Greece", "Bulgaria", "Macedonia", "Kosovo", "Albania", "Serbia", "Bosnia and Herz.", "Montenegro", "Hungary",
+  "Syria", "Lebanon", "Israel", "Palestine", "Jordan", "Iraq", "Egypt", "Libya", "Tunisia", "Algeria", "Cyprus", "N. Cyprus"];
+const PARTIAL = new Set(["Hungary", "Libya"]);
+
+/* ───────────── camera ───────────── */
+const invMerc = (m) => (2 * Math.atan(Math.exp((m * Math.PI) / 180)) - Math.PI / 2) * (180 / Math.PI);
+const shot = (lon, lat, k) => ({ x: wx(lon), y: wy(lat), s: k / UNIT });
+function buildCamera(portrait) {                                        // same framing as before, now as mapcam moves
+  const K = (lon, lat, k, kL) => shot(lon, lat, portrait ? k : kL ?? k * 1.3);
+  return new MapCamera(K(17.5, 44.5, 21))
+    .dive({ a: 8.2, d: 2.4, to: K(23.5, 43.2, 50) })                    // Balkanlar'a dalış
+    .reveal({ a: 11.8, d: 5.6, to: K(25.0, 43.0, 54) })
+    .reveal({ a: 19.0, d: 3.4, to: K(21.0, 43.6, 58) })
+    .reveal({ a: 23.4, d: 9.2, to: K(25.5, 44.6, 56) })                 // Tuna boyu
+    .dive({ a: 34.0, d: 4.6, to: K(20.0, 41.9, 80) })                   // Adriyatik
+    .dive({ a: 39.2, d: 3.8, to: K(25.8, 38.2, 100) })                  // Ege
+    .reveal({ a: 44.0, d: 3.0, to: K(16.6, 41.6, 62, 56) })
+    .reveal({ a: 48.3, d: 4.7, to: K(17.0, 46.6, 62) })                 // Viyana
+    .pullBack({ a: 55.0, d: 7.4, to: K(18.0, 43.8, 25) });              // toplam: geniş plan
+}
+const CAMS = {};
+function camera(t, st) {
+  const c = (CAMS[st.isPortrait] ??= buildCamera(st.isPortrait)).at(t);
+  return { lon: c.x / UNIT + LON0, lat: invMerc(MTOP - c.y / UNIT), k: c.s * UNIT, shiftY: st.isPortrait ? 70 : 0 };
+}
+let cam = null;
+const toScreen = (lon, lat, st) => {
+  const s = cam.k / UNIT;
+  return [st.W / 2 + (wx(lon) - wx(cam.lon)) * s, st.H / 2 + cam.shiftY + (wy(lat) - wy(cam.lat)) * s];
+};
+
+/* ───────────── map ───────────── */
+function drawMap(t, st) {
+  const g = ctx.createLinearGradient(0, 0, 0, st.H); g.addColorStop(0, SEA0); g.addColorStop(1, SEA1);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, st.W, st.H);
+  const k = cam.k, s = k / UNIT, px = 1 / s;
+  ctx.save();
+  ctx.translate(st.W / 2, st.H / 2 + cam.shiftY); ctx.scale(s, s); ctx.translate(-wx(cam.lon), -wy(cam.lat));
+  ctx.lineWidth = px * 1.2; ctx.strokeStyle = "rgba(113,233,237,0.075)"; ctx.beginPath();
+  const step = k > 70 ? 2 : 5;
+  for (let lo = Math.ceil(LON0 / step) * step; lo <= 64; lo += step) { ctx.moveTo(wx(lo), 0); ctx.lineTo(wx(lo), wy(0)); }
+  for (let la = 0; la <= LAT_TOP; la += step) { ctx.moveTo(0, wy(la)); ctx.lineTo(wx(64), wy(la)); }
+  ctx.stroke();
+  ctx.lineJoin = "round";
+  for (const [w, a] of [[46, 0.07], [26, 0.09], [12, 0.12]]) { ctx.lineWidth = px * w; ctx.strokeStyle = `rgba(113,233,237,${a})`; for (const c of COARSE) ctx.stroke(land.get(c.n)); }
+  ctx.fillStyle = LAND; for (const c of COARSE) ctx.fill(land.get(c.n), "evenodd");
+
+  // Ottoman body (≈1550)
+  const core = S(5.2, 6.2, t);
+  for (const n of CORE) { ctx.globalAlpha = core * (PARTIAL.has(n) ? 0.62 : 0.9); ctx.fillStyle = OTT; ctx.fill(land.get(n), "evenodd"); }
+  ctx.globalAlpha = 1;
+
+  // tributaries with a modern outline: hatched + glowing region (mapfx)
+  for (const d of STATES) {
+    const name = REGION_OF[d.id]; if (!name) continue;
+    const a = S(d.t0, d.t0 + 0.8, t); if (a < 0.01) continue;
+    const reg = (REGIONS[name] ??= regionOf(COARSE, name));
+    ctx.save(); ctx.globalAlpha = a; hatchFill(ctx, reg, { color: GOLD, alpha: 0.7, spacing: 8, lineWidth: 1.8, px, t, drift: 14 }); ctx.restore();
+    glowRegion(ctx, reg, { p: a, color: GOLD, px, fill: 0.2, t });
+  }
+  // gold haloes where a tributary state sat (no outline of its own)
+  for (const d of STATES) {
+    if (REGION_OF[d.id]) continue;
+    const a = S(d.t0, d.t0 + 0.6, t), r = (d.id === 12 ? 1.05 : 1.15) * (0.6 + 0.4 * E(d.t0, d.t0 + 0.7, t));
+    if (a < 0.01) continue;
+    const x = wx(d.lon), y = wy(d.lat), rx = r * UNIT, ry = rx / Math.cos(d.lat * TAU / 360);
+    ctx.save(); ctx.translate(x, y); ctx.scale(1, ry / rx);
+    const gr = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+    gr.addColorStop(0, `rgba(255,218,54,${0.85 * a})`); gr.addColorStop(0.55, `rgba(255,218,54,${0.38 * a})`); gr.addColorStop(1, "rgba(255,218,54,0)");
+    ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(0, 0, rx, 0, TAU); ctx.fill(); ctx.restore();
+  }
+  ctx.lineWidth = px * 1.1; ctx.strokeStyle = "rgba(20,36,42,0.5)"; for (const c of COARSE) ctx.stroke(land.get(c.n));
+  ctx.save(); ctx.translate(-px * 1.2, -px * 1.2); ctx.lineWidth = px * 1.0; ctx.strokeStyle = "rgba(255,248,226,0.33)"; for (const c of COARSE) ctx.stroke(land.get(c.n)); ctx.restore();
+  ctx.restore();
+}
+
+/* ───────────── labels & marks ───────────── */
+function label(text, lon, lat, st, t, { kmin = 0, kmax = 1e9, size = 26, color = "rgba(20,36,42,0.72)", font = SERIF, style = "italic", spacing = 6 } = {}) {
+  const k = cam.k / (st.isPortrait ? 1 : 1.3);
+  const a = S(kmin * 0.85, kmin, k) * (1 - S(kmax, kmax * 1.2, k)) * (1 - S(55.0, 56.0, t)); if (a < 0.05) return;
+  const [x, y] = toScreen(lon, lat, st);
+  ctx.save(); ctx.font = `${style} 600 ${size}px ${font}`;
+  const half = ctx.measureText(text).width / 2 + spacing * text.length / 2 + 14; ctx.restore();
+  if (x - half < st.safe.left || x + half > st.safe.right || y < st.safe.top + 200 || y > st.safe.bottom - 140) return;
+  st.drawText(text, x, y, { size, weight: 600, family: font, style, color, align: "center", baseline: "middle", letterSpacing: spacing, alpha: a, role: "map" });
+}
+function mapLabels(t, st) {
+  const sea = "rgba(113,233,237,0.62)", sc = st.isPortrait ? 1 : 1.1;
+  label("KARADENİZ", 34, 43.4, st, t, { kmin: 18, kmax: 90, size: 24 * sc, color: sea });
+  label("AKDENİZ", 19, 34.6, st, t, { kmin: 18, kmax: 70, size: 26 * sc, color: sea });
+  label("ADRİYATİK", 15.6, 43.2, st, t, { kmin: 60, kmax: 140, size: 20 * sc, color: sea });
+  label("İTALYA", 12.6, 42.4, st, t, { kmin: 18, kmax: 70, size: 24 * sc, spacing: 8, style: "normal" });
+  label("LEHİSTAN", 20, 52.2, st, t, { kmin: 18, kmax: 60, size: 24 * sc, spacing: 8, style: "normal" });
+}
+
+const onScreen = (x, y, st, m = 30) => x > m && x < st.W - m && y > st.safe.top + 60 && y < st.H - m;
+function slipRect(st) {                                         // where the fixed slip sits; map chips keep clear of it
+  const p = st.isPortrait, ww = Math.min(p ? 640 : 560, st.safe.w), hh = p ? 136 : 120;
+  return { x0: (p ? st.W / 2 - ww / 2 : st.safe.right - ww) - 20, x1: (p ? st.W / 2 + ww / 2 : st.safe.right) + 20, y0: (p ? st.safe.bottom - 330 : st.safe.top + 40) - 30, y1: (p ? st.safe.bottom - 330 : st.safe.top + 40) + hh + 30 };
+}
+const underSlip = (x, y, st) => { const r = slipRect(st); return x > r.x0 && x < r.x1 && y > r.y0 && y < r.y1; };
+const captionZone = (y, st) => y > st.safe.bottom - 140;
+
+
+/* ───────────── typed place names: every place is named the moment the narration says it ───────────── */
+const KINDS = {
+  sehir:    { tag: "ŞEHİR",    bg: "#f4ebd4",               fg: INK,       edge: "#c8b78e", tagBg: RED,       tagFg: "#fff" },
+  devlet:   { tag: "DEVLET",   bg: "rgba(8,22,30,0.94)",    fg: PAPER,     edge: GOLD,      tagBg: GOLD,      tagFg: INK },
+  prenslik: { tag: "PRENSLİK", bg: "rgba(38,24,78,0.95)",   fg: "#efe8ff", edge: "#b49cff", tagBg: "#b49cff", tagFg: "#1d1240" },
+  ada:      { tag: "ADA",      bg: "rgba(10,58,50,0.95)",   fg: "#dcfff0", edge: "#7be0b5", tagBg: "#7be0b5", tagFg: "#06322a" },
+  nehir:    { tag: "NEHİR",    bg: "rgba(10,40,84,0.94)",   fg: "#dcecff", edge: "#6cb4ff", tagBg: "#6cb4ff", tagFg: "#08264d" },
+};
+const DANUBE = [[16.37, 48.21], [19.04, 47.5], [20.46, 44.82], [22.5, 44.67], [22.87, 43.99], [25.35, 43.62], [25.95, 43.85], [27.27, 44.12], [28.05, 45.43], [29.7, 45.2]];
+const PLACES = [
+  { kind: "devlet", name: "OSMANLI",    lon: 35.5,  lat: 38.6,  t0: 1.95,  t1: 5.60,  dy: 0 },
+  { kind: "bolge",  name: "BALKANLAR",  lon: 21.0,  lat: 43.0,  t0: 8.60,  t1: 12.2 },
+  { kind: "sehir",  name: "Tırnova",    lon: 25.65, lat: 43.08, t0: 11.30, t1: 14.8,  dx: -150, dy: 0 },
+  { kind: "nehir",  name: "TUNA",       lon: 25.35, lat: 43.62, t0: 22.55, t1: 28.0,  dy: 52, river: true },
+  { kind: "sehir",  name: "Edirne",     lon: 26.56, lat: 41.68, t0: 8.60,  t1: 22.4,  dy: 52 },
+  { kind: "sehir",  name: "İstanbul",   lon: 28.98, lat: 41.01, t0: 22.4,  t1: 54.0,  dy: 52 },
+  { kind: "deniz",  name: "EGE DENİZİ", lon: 23.0,  lat: 37.2,  t0: 38.95, t1: 43.0 },
+  { kind: "ada",    name: "SAKIZ",      lon: 26.14, lat: 38.37, t0: 39.95, t1: 43.4,  dx: 130, dy: 0 },
+  { kind: "ada",    name: "NAKSOS",     lon: 25.38, lat: 37.10, t0: 40.60, t1: 43.4,  dx: 130, dy: 0 },
+  { kind: "ada",    name: "ZAKİNTOS",   lon: 20.90, lat: 37.79, t0: 44.55, t1: 48.2,  dy: -52 },
+  { kind: "sehir",  name: "Viyana",     lon: 16.37, lat: 48.21, t0: 48.40, t1: 53.8,  dx: 150, dy: 0 },
+];
+
+function placeChip(st, { kind, name, x, y, a, dx = 0, dy = -50 }) {
+  const K = KINDS[kind], p = st.isPortrait, ns = p ? 27 : 24, ts = p ? 15 : 14;
+  ctx.save();
+  ctx.font = `900 ${ns}px ${SANS}`; const nw = ctx.measureText(name).width;
+  ctx.restore();
+  const tw = 0, strip = 16, h = ns + 20, w = strip + nw + 40;       // no type word: the colour strip + marker tell the kind
+  const tryAt = (ddy) => {
+    const cx = clamp(x + dx, st.safe.left + w / 2, st.safe.right - w / 2), cy = y + ddy;
+    return { cx, cy, ok: cy > st.safe.top + 250 && cy < st.safe.bottom - 150 && !underSlip(cx, cy, st) };
+  };
+  let pos = tryAt(dy); if (!pos.ok) { const alt = tryAt(-dy); if (alt.ok) pos = alt; else if (!pos.ok) return; }
+  const { cx, cy } = pos, x0 = cx - w / 2, y0 = cy - h / 2;
+  ctx.save(); ctx.globalAlpha = a;
+  if (dx || dy) { ctx.strokeStyle = K.edge; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(cx, cy + (cy > y ? -h / 2 : h / 2)); if (dx) { ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x0 < x ? x0 + w : x0, cy); } ctx.stroke(); }
+  ctx.shadowColor = "rgba(0,0,0,0.45)"; ctx.shadowBlur = 14; ctx.shadowOffsetY = 5;
+  ctx.fillStyle = K.bg; roundRect(x0, y0, w, h, 8); ctx.fill(); ctx.shadowColor = "transparent";
+  ctx.lineWidth = 3; ctx.strokeStyle = K.edge; ctx.stroke();
+  ctx.fillStyle = K.tagBg; ctx.beginPath(); ctx.roundRect(x0, y0, strip, h, [8, 0, 0, 8]); ctx.fill();
+  ctx.restore();
+  st.drawText(name, x0 + strip + 20, cy + 1, { size: ns, weight: 900, family: SANS, color: K.fg, baseline: "middle", alpha: a, role: "map" });
+}
+
+function marker(kind, x, y, a, t) {
+  ctx.save(); ctx.globalAlpha = a;
+  if (kind === "sehir") { ctx.fillStyle = RED; ctx.strokeStyle = PAPER; ctx.lineWidth = 4; ctx.beginPath(); ctx.rect(x - 9, y - 9, 18, 18); ctx.fill(); ctx.stroke(); }
+  else if (kind === "ada") { ctx.fillStyle = "#7be0b5"; ctx.strokeStyle = "#06322a"; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(x, y - 12); ctx.lineTo(x + 12, y); ctx.lineTo(x, y + 12); ctx.lineTo(x - 12, y); ctx.closePath(); ctx.fill(); ctx.stroke(); }
+  else if (kind === "nehir") { ctx.fillStyle = "#6cb4ff"; ctx.strokeStyle = "#08264d"; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(x, y, 9, 0, TAU); ctx.fill(); ctx.stroke(); }
+  ctx.restore();
+}
+
+function places(st, t) {
+  for (const pl of PLACES) {
+    const a = S(pl.t0, pl.t0 + 0.35, t) * (1 - S(pl.t1 - 0.4, pl.t1, t)); if (a < 0.02) continue;
+    const [x, y] = toScreen(pl.lon, pl.lat, st);
+    if (pl.river) {                                                   // the Danube itself, traced
+      const pts = DANUBE.map(([lo, la]) => toScreen(lo, la, st)), grow = E(pl.t0, pl.t0 + 1.2, t);
+      ctx.save(); ctx.globalAlpha = a; ctx.lineCap = "round"; ctx.lineJoin = "round";
+      const upto = Math.max(1, Math.floor(grow * (pts.length - 1)) + 1);
+      for (const [w, col] of [[16, "rgba(108,180,255,0.22)"], [6, "#6cb4ff"]]) { ctx.lineWidth = w; ctx.strokeStyle = col; ctx.beginPath(); pts.slice(0, upto + 1).forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py))); ctx.stroke(); }
+      ctx.restore();
+    }
+    if (pl.kind === "bolge" || pl.kind === "deniz") {
+      const big = pl.kind === "bolge", p = st.isPortrait, size = (big ? 56 : 36) * (p ? 1 : 0.9);
+      if (!onScreen(x, y, st, 60) || y > st.safe.bottom - 170 || y < st.safe.top + 250) continue;
+      const col = big ? "#ffb25a" : "#71e9ed";
+      st.drawText(big ? pl.name : `~ ${pl.name} ~`, x, y, { size, weight: big ? 900 : 600, family: big ? HEAVY : SERIF, style: big ? "normal" : "italic", color: col, align: "center", baseline: "middle", letterSpacing: big ? 10 : 5, alpha: a, shadowBlur: 18, shadowColor: "rgba(6,18,25,0.95)", strokeColor: "rgba(6,18,25,0.7)", strokeWidth: 5, maxWidth: st.safe.w, role: "map" });
+      continue;
+    }
+    if (!onScreen(x, y, st)) continue;
+    marker(pl.kind, x, y, a, t);
+    placeChip(st, { kind: pl.kind, name: pl.name, x, y, a, dx: pl.dx || 0, dy: pl.dy ?? -50 });
+  }
+}
+
+function pin(st, d, t) {
+  const a = S(d.t0, d.t0 + 0.4, t); if (a < 0.02) return;
+  const [x, y] = toScreen(d.lon, d.lat, st), pop = 1 + 0.5 * Math.exp(-(t - d.t0) * 9) * Math.cos((t - d.t0) * 18);
+  if (!onScreen(x, y, st)) return;
+  ctx.save(); ctx.globalAlpha = a;
+  ctx.fillStyle = INK; ctx.beginPath(); ctx.arc(x, y, 20 * pop, 0, TAU); ctx.fill();
+  ctx.lineWidth = 4; ctx.strokeStyle = GOLD; ctx.stroke();
+  const q = ((t - d.t0) * 0.9) % 1, show = (t - d.t0) < 3;                   // radar ping on reveal
+  if (show) { ctx.beginPath(); ctx.arc(x, y, 20 + q * 70, 0, TAU); ctx.lineWidth = 3; ctx.strokeStyle = withAlpha(GOLD, (1 - q) * 0.8); ctx.stroke(); }
+  ctx.restore();
+  st.drawText(String(d.id), x, y + 1, { size: 21, weight: 900, family: SANS, color: GOLD, align: "center", baseline: "middle", alpha: a, role: "map", decorative: true });
+  const chipA = a * S(d.t0, d.t0 + 0.2, t) * (1 - S(d.t0 + 3.2, d.t0 + 3.8, t));
+  if (chipA > 0.02) placeChip(st, { kind: d.kind, name: d.chip, x, y, a: chipA, dy: d.cdy ?? -54 });
+}
+
+function sinkMark(st, t) {
+  const edirne = S(8.2, 8.8, t) * (1 - S(22.4, 23.0, t)), ist = S(22.4, 23.0, t);
+  for (const [key, a, name, dy] of [["edirne", edirne, "EDİRNE", -48], ["istanbul", ist, "İSTANBUL", 52]]) {
+    if (a < 0.02) continue;
+    const [x, y] = toScreen(...SINKS[key], st), pulse = 1 + 0.12 * Math.sin(t * 5);
+    if (!onScreen(x, y, st)) continue;
+    ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = withAlpha(GOLD, 0.25); ctx.beginPath(); ctx.arc(x, y, 34 * pulse, 0, TAU); ctx.fill();
+    ctx.fillStyle = GOLD; ctx.beginPath(); ctx.arc(x, y, 12, 0, TAU); ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 3; ctx.stroke(); ctx.restore();
+  }
+}
+
+function coins(st, t) {                                       // tribute routes: flowing gold line + a coin riding it
+  for (const d of STATES) {
+    const start = d.t0 + 0.9; if (t < start) continue;
+    const a0 = toScreen(d.lon, d.lat, st), b0 = toScreen(...SINKS[d.sink], st);
+    const pts = curvePts(a0, b0, 0.22, 36), fade = S(start, start + 0.5, t) * (1 - S(TOTAL_T - 0.3, TOTAL_T + 0.2, t));
+    if (fade < 0.02) continue;
+    ctx.save(); ctx.globalAlpha = fade;
+    flowRoute(ctx, pts, { p: E(start, start + 1.1, t), t, color: GOLD, width: 6, glow: 14, speed: 70 });
+    const u = (((t - start) / 2.6) % 1 + 1) % 1, e = u * u * (3 - 2 * u), c = pointAlong(pts, e);
+    ctx.globalAlpha = fade * S(0, 0.08, u) * (1 - S(0.9, 1, u));
+    drawIcon(ctx, "coin", c.x, c.y, 34 - 10 * e);
+    ctx.restore();
+  }
+}
+
+/* ───────────── editorial layer ───────────── */
+function roundRect(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
+function slip(st, { t0, t1, t, title, sub, w, tone = "paper" }) {
+  const a = S(t0, t0 + 0.3, t) * (1 - S(t1 - 0.3, t1, t)); if (a < 0.02) return;
+  const p = st.isPortrait, hh = p ? 136 : 120, ww = Math.min(w, st.safe.w);
+  const x = p ? st.W / 2 - ww / 2 : st.safe.right - ww, y = p ? st.safe.bottom - 330 : st.safe.top + 40;
+  const rise = (1 - E(0, 1, (t - t0) / 0.45)) * 22;
+  ctx.save(); ctx.globalAlpha = a; ctx.translate(0, rise);
+  ctx.shadowColor = "rgba(0,0,0,0.4)"; ctx.shadowBlur = 22; ctx.shadowOffsetY = 8;
+  ctx.fillStyle = tone === "ink" ? "#0e252f" : PAPER; roundRect(x, y, ww, hh, 6); ctx.fill(); ctx.shadowColor = "transparent";
+  ctx.fillStyle = GOLD; roundRect(x + ww / 2 - 56, y - 11, 112, 22, 3); ctx.fill();
+  ctx.fillStyle = tone === "ink" ? GOLD : RED; ctx.fillRect(x + 22, y + hh - 18, 46, 4);
+  ctx.restore();
+  const col = tone === "ink" ? PAPER : INK;
+  st.drawText(title, x + 24, y + 56 + rise, { size: p ? 40 : 36, weight: 900, family: HEAVY, color: col, alpha: a, maxWidth: ww - 48, role: "headline" });
+  st.drawText(sub, x + 24, y + (p ? 100 : 92) + rise, { size: p ? 27 : 25, weight: 500, family: SERIF, style: "italic", color: tone === "ink" ? "rgba(244,235,212,0.85)" : "rgba(20,36,42,0.8)", alpha: a, maxWidth: ww - 48, role: "body" });
+}
+function notes(t, st) {
+  const w = st.isPortrait ? 640 : 560;
+  slip(st, { t, t0: 11.40, t1: 15.25, w, title: "BULGAR ÇARLIĞI", sub: "1371 · Tırnova çarı haraca bağlandı" });
+  slip(st, { t, t0: 15.25, t1: 17.60, w, title: "BİZANS İMPARATORLUĞU", sub: "1373 · İmparator Osmanlı'ya vasal oldu" });
+  slip(st, { t, t0: 17.60, t1: 19.15, w, title: "SIRP DESPOTLUĞU", sub: "1389'dan sonra haraçgüzar" });
+  slip(st, { t, t0: 19.15, t1: 22.60, w, title: "BOSNA KRALLIĞI", sub: "Yılda 25.000 duka", tone: "ink" });
+  slip(st, { t, t0: 24.80, t1: 33.40, w, title: "EFLAK · BOĞDAN · ERDEL", sub: "Kendi voyvodaları, yıllık haraç" });
+  slip(st, { t, t0: 33.50, t1: 38.90, w, title: "DUBROVNİK (RAGUSA)", sub: "Yılda 12.500 duka · ticaret ayrıcalığı", tone: "ink" });
+  slip(st, { t, t0: 39.10, t1: 43.50, w, title: "SAKIZ · NAKSOS", sub: "Naksos'ta yılda 5.000 duka" });
+  slip(st, { t, t0: 43.55, t1: 47.30, w, title: "VENEDİK CUMHURİYETİ", sub: "Zakintos Adası için yıllık haraç" });
+  slip(st, { t, t0: 48.50, t1: 53.60, w, title: "AVUSTURYA (HABSBURG)", sub: "1547'den sonra yılda 30.000 duka", tone: "ink" });
+}
+
+function hook(t, st) {
+  // opening: the title-card hook picked for this topic (mapfx-hooks), then the "EN AZ 12" payoff beat
+  const p = st.isPortrait, cx = st.W / 2, y = p ? 560 : 330, kind = pickHook("Osmanlı'ya vergi ödeyen kaç Avrupa devleti vardı?")[0].id;
+  if (t < 5.7) {
+    ctx.save(); ctx.globalAlpha = 1 - S(5.2, 5.6, t);
+    HK[kind]({ ctx, st }, t - 0.1, { line1: "OSMANLI'YA VERGİ ÖDEYEN", line2: "KAÇ DEVLET VARDI?", badge: "DEVLET", who: "sultan", narratorLine: "Say bakalım!" });
+    ctx.restore();
+  }
+  const t0 = 5.65, t1 = 8.2, a = S(t0, t0 + 0.25, t) * (1 - S(t1 - 0.25, t1, t));
+  if (a > 0.02) {
+    const lift = (1 - E(0, 1, (t - t0) / 0.45)) * 34, size = p ? 210 : 190;
+    st.drawText("EN AZ 12", cx, y + lift, { size, weight: 900, family: HEAVY, color: GOLD, align: "center", baseline: "middle", alpha: a, shadowBlur: 26, shadowColor: "rgba(6,18,25,0.92)", maxWidth: st.safe.w, role: "headline" });
+    ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = PAPER; const uw = Math.min(st.safe.w * 0.6, 560) * E(0, 1, (t - t0 - 0.1) / 0.45);
+    ctx.fillRect(cx - uw / 2, y + lift + size * 0.56, uw, 10); ctx.restore();
+  }
+  const ka = S(5.9, 6.4, t) * (1 - S(8.0, 8.5, t));
+  st.drawText("OSMANLI'YA HARAÇ ÖDEYEN DEVLETLER", cx, p ? 200 : 150, { size: p ? 26 : 24, weight: 700, family: MONO, color: GOLD, align: "center", letterSpacing: 5, alpha: ka, maxWidth: st.safe.w, role: "kicker" });
+}
+
+function counter(t, st) {
+  const a = S(8.2, 8.8, t) * (1 - S(54.0, 54.3, t)); if (a < 0.02) return;
+  const n = STATES.filter((d) => t >= d.t0).length, p = st.isPortrait, x = p ? st.W / 2 : st.safe.left, al = p ? "center" : "left", y = p ? 350 : 258;
+  const pop = 1 + 0.18 * Math.exp(-Math.max(0, t - Math.max(...STATES.filter((d) => t >= d.t0).map((d) => d.t0), 0)) * 10);
+  ctx.save(); ctx.translate(x, y - 55); ctx.scale(pop, pop); ctx.translate(-x, -(y - 55));
+  st.drawText(String(n), p ? x - 40 : x, y, { size: p ? 170 : 150, weight: 900, family: HEAVY, color: GOLD, align: p ? "right" : "left", alpha: a, shadowBlur: 26, shadowColor: "rgba(6,18,25,0.9)", role: "headline" });
+  ctx.restore();
+  st.drawText("/ 12", p ? x - 24 : x + 130, y, { size: p ? 84 : 76, weight: 900, family: HEAVY, color: PAPER, align: "left", alpha: a * 0.9, shadowBlur: 20, shadowColor: "rgba(6,18,25,0.9)", role: "headline" });
+  st.drawText("OSMANLI'YA HARAÇ ÖDEYEN DEVLET", x, p ? 196 : 122, { size: p ? 26 : 24, weight: 700, family: MONO, color: GOLD, align: al, letterSpacing: 5, alpha: a, maxWidth: st.safe.w, role: "kicker" });
+  // legend
+  const ly = y + 56, lx = p ? st.W / 2 : st.safe.left + 150;
+  st.drawChip("OSMANLI ≈1550", lx - (p ? 130 : 130), ly, { size: 20, weight: 700, bg: "rgba(8,22,30,0.88)", border: withAlpha(RED, 0.8), color: PAPER, align: "center", alpha: a, dotColor: OTT, family: MONO });
+  st.drawChip("HARAÇGÜZAR", lx + (p ? 120 : 120), ly, { size: 20, weight: 700, bg: "rgba(8,22,30,0.88)", border: withAlpha(GOLD, 0.8), color: PAPER, align: "center", alpha: a, dotColor: GOLD, family: MONO });
+}
+
+function total(t, st) {
+  const a = S(TOTAL_T, TOTAL_T + 0.35, t) * (1 - S(57.9, 58.5, t)); if (a < 0.02) return;
+  const p = st.isPortrait, cx = st.W / 2, cy = p ? 520 : 330, e = E(0, 1, (t - TOTAL_T) / 0.6), pop = 1 + 0.35 * Math.exp(-(t - TOTAL_T) * 7) * Math.cos((t - TOTAL_T) * 16);
+  ctx.save(); ctx.translate(cx, cy); ctx.scale(pop, pop); ctx.translate(-cx, -cy);
+  st.drawText("12", cx, cy, { size: p ? 380 : 300, weight: 900, family: HEAVY, color: GOLD, align: "center", baseline: "middle", alpha: a, shadowBlur: 34, shadowColor: "rgba(6,18,25,0.95)", role: "headline" });
+  ctx.restore();
+  st.drawText("AVRUPA DEVLETİ", cx, cy + (p ? 210 : 170), { size: p ? 64 : 52, weight: 900, family: HEAVY, color: PAPER, align: "center", baseline: "middle", alpha: a * e, shadowBlur: 22, shadowColor: "rgba(6,18,25,0.95)", maxWidth: st.safe.w, role: "headline" });
+}
+
+function endCard(t, st) {
+  const a = S(57.8, 58.8, t); if (a < 0.01) return;
+  ctx.save(); ctx.globalAlpha = a * 0.82; ctx.fillStyle = "#061219"; ctx.fillRect(0, 0, st.W, st.H); ctx.restore();
+  const p = st.isPortrait, cx = st.W / 2, cy = st.H / 2 - (p ? 120 : 30), e = E(0, 1, (t - 58.1) / 0.8);
+  st.drawText("VERGİYLE DE BÜYÜDÜ", cx, cy - (p ? 60 : 50), { size: p ? 92 : 78, weight: 900, family: HEAVY, color: PAPER, align: "center", baseline: "middle", alpha: a * e, maxWidth: st.safe.w, role: "headline" });
+  ctx.save(); ctx.globalAlpha = a * e; ctx.fillStyle = GOLD; ctx.fillRect(cx - 250 * e, cy + 20, 500 * e, 10); ctx.restore();
+  st.drawText("Hangisi seni en çok şaşırttı?", cx, cy + (p ? 120 : 100), { size: p ? 46 : 40, weight: 600, family: SERIF, style: "italic", color: GOLD, align: "center", baseline: "middle", alpha: a * e, maxWidth: st.safe.w, role: "body" });
+  st.drawText("Tarihler ve tutarlar kaynaklara göre değişir.", cx, st.safe.bottom - (p ? 120 : 60), { size: p ? 26 : 22, weight: 500, family: SANS, color: "rgba(244,235,212,0.7)", align: "center", baseline: "middle", alpha: a * e, maxWidth: st.safe.w, role: "body" });
+}
+
+function vignette(st) {
+  const g1 = ctx.createLinearGradient(0, 0, 0, st.H * 0.36); g1.addColorStop(0, "rgba(6,18,25,0.97)"); g1.addColorStop(0.55, "rgba(6,18,25,0.86)"); g1.addColorStop(1, "rgba(6,18,25,0)");
+  ctx.fillStyle = g1; ctx.fillRect(0, 0, st.W, st.H * 0.36);
+  const g2 = ctx.createLinearGradient(0, st.H * 0.7, 0, st.H); g2.addColorStop(0, "rgba(6,18,25,0)"); g2.addColorStop(1, "rgba(6,18,25,0.88)");
+  ctx.fillStyle = g2; ctx.fillRect(0, st.H * 0.7, st.W, st.H * 0.3);
+}
+
+stage.start((t, st) => {
+  cam = camera(t, st);
+  drawMap(t, st);
+  coins(st, t);                        // under the vignette, so routes fade out behind the header instead of cutting through the counter
+  vignette(st);
+  mapLabels(t, st);
+  sinkMark(st, t);
+  STATES.forEach((d) => pin(st, d, t));
+  places(st, t);
+  hook(t, st);
+  counter(t, st);
+  notes(t, st);
+  total(t, st);
+  endCard(t, st);
+  st.drawCaptions(t, stage.meta.captions, { bg: "rgba(8,22,30,0.88)", color: PAPER, accent: GOLD, size: st.isPortrait ? 38 : 36, y: st.safe.bottom - (st.isPortrait ? 56 : 24) });
+});
+</script>
+</body>
+</html>
