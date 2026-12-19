@@ -34,7 +34,7 @@ DEFAULT_VOICES = {
 # --voice or ELEVENLABS_VOICE_ID. The key is read from ELEVENLABS_API_KEY; in sandboxes
 # where the network proxy injects the real key into the `xi-api-key` header, any dummy
 # value works (the proxy replaces it).
-ELEVENLABS_DEFAULT_VOICE = "pNInz6obpgDQGcFmaJgB"  # "Adam"; unverified default, override as needed
+ELEVENLABS_DEFAULT_VOICE = "CPS2Dw63aVtqRvprgFMi"  # "Ramazan" (cloned, tr); alternatif klon: 3WeaU5BpDomRQyPiSMP1
 ELEVENLABS_MODEL = "eleven_multilingual_v2"
 
 

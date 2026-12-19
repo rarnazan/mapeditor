@@ -28,7 +28,7 @@ setsid nohup node core/scripts/render-dashboard.mjs projects/<proje>/index.html 
 - Tek kare görmek için: `PROJ=<proje> node tools/session/shots.mjs 9:16 <çıktı-klasörü> 3 12 24` (dosyalar `s_<t>.png`, noktalar `_` olur).
 - Bulutta TTS için `edge-tts` proxy CA'sını kullanmalı: `PYTHONPATH` içine `tools/session/edge-tts-proxy-sitecustomize.py` dosyasını `sitecustomize.py` adıyla koy. **TLS doğrulamasını asla kapatma.**
 - Yeni TTS varsayılan sesi `tr-TR-AhmetNeural` (`core/audio/tts_align.py`).
-- **ElevenLabs TTS:** `TTS_ENGINE=elevenlabs` (ya da `ELEVENLABS_API_KEY` tanımlıysa otomatik) ile `tts_align.py` `eleven_multilingual_v2` + `with-timestamps` kullanır; kelime zamanları karakter hizalamasından türetilir. Ses: `--voice`/`ELEVENLABS_VOICE_ID` (varsayılan "Adam" id'si doğrulanmadı). Hata olursa edge-tts'e düşer. Bulutta anahtar `api.elevenlabs.io` için ortam ağ sırrı olarak kayıtlı (proxy `xi-api-key` ekler); render komutuna `TTS_ENGINE=elevenlabs ELEVENLABS_API_KEY=proxy-injected` ön ekle. Yerelde gerçek anahtarı ver.
+- **ElevenLabs TTS:** `TTS_ENGINE=elevenlabs` (ya da `ELEVENLABS_API_KEY` tanımlıysa otomatik) ile `tts_align.py` `eleven_multilingual_v2` + `with-timestamps` kullanır; kelime zamanları karakter hizalamasından türetilir. Ses: `--voice`/`ELEVENLABS_VOICE_ID`; varsayılan kullanıcının klon sesi "Ramazan" (`CPS2Dw63aVtqRvprgFMi`; aynı adlı ikinci klon: `3WeaU5BpDomRQyPiSMP1`). Hata olursa edge-tts'e düşer. Bulutta anahtar `api.elevenlabs.io` için ortam ağ sırrı olarak kayıtlı (proxy `xi-api-key` ekler); render komutuna `TTS_ENGINE=elevenlabs ELEVENLABS_API_KEY=proxy-injected` ön ekle. Yerelde gerçek anahtarı ver.
 
 ## 2. Kütüphane haritası
 
