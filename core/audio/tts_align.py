@@ -2,14 +2,18 @@
 """
 explainer-video · core/audio/tts_align.py
 Free Neural TTS & Word/Sentence Timestamp Alignment:
-1. Primary: edge-tts (zero API key, neural English & Chinese voices + exact boundary cues -> captions.json + .srt).
+1. Primary: edge-tts (default) or ElevenLabs (--engine elevenlabs / TTS_ENGINE=elevenlabs)
+   edge-tts (zero API key, neural English & Chinese voices + exact boundary cues -> captions.json + .srt).
 2. Offline Fallback: macOS `say` + FFmpeg (guarantees local offline tests & previews always succeed).
 """
 
 import argparse
 import asyncio
+import base64
 import json
 import os
+import urllib.error
+import urllib.request
 import platform
 import shutil
 import subprocess
@@ -24,6 +28,55 @@ DEFAULT_VOICES = {
     "tr": "tr-TR-AhmetNeural",
     "tr-female": "tr-TR-EmelNeural",
 }
+
+
+# ElevenLabs: multilingual model (Turkish included). Voice id can be overridden with
+# --voice or ELEVENLABS_VOICE_ID. The key is read from ELEVENLABS_API_KEY; in sandboxes
+# where the network proxy injects the real key into the `xi-api-key` header, any dummy
+# value works (the proxy replaces it).
+ELEVENLABS_DEFAULT_VOICE = "pNInz6obpgDQGcFmaJgB"  # "Adam"; unverified default, override as needed
+ELEVENLABS_MODEL = "eleven_multilingual_v2"
+
+
+def chars_to_words(chars: list, starts: list, ends: list) -> list:
+    words, buf, ws, we = [], "", None, None
+    for ch, a, b in zip(chars, starts, ends):
+        if ch.isspace():
+            if buf:
+                words.append({"text": buf, "start": round(ws, 3), "end": round(we, 3)})
+                buf, ws, we = "", None, None
+            continue
+        if ws is None:
+            ws = a
+        buf += ch
+        we = b
+    if buf:
+        words.append({"text": buf, "start": round(ws, 3), "end": round(we, 3)})
+    return words
+
+
+def synthesize_elevenlabs(text: str, voice_id: str, out_mp3: str, model: str = None):
+    key = os.environ.get("ELEVENLABS_API_KEY") or "proxy-managed"
+    url = f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}/with-timestamps?output_format=mp3_44100_128"
+    body = json.dumps({
+        "text": text,
+        "model_id": model or os.environ.get("ELEVENLABS_MODEL", ELEVENLABS_MODEL),
+    }).encode("utf-8")
+    req = urllib.request.Request(url, data=body, method="POST", headers={
+        "xi-api-key": key,
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            data = json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"ElevenLabs HTTP {e.code}: {e.read()[:300]!r}")
+    with open(out_mp3, "wb") as f:
+        f.write(base64.b64decode(data["audio_base64"]))
+    al = data.get("alignment") or data.get("normalized_alignment") or {}
+    words = chars_to_words(al.get("characters", []), al.get("character_start_times_seconds", []), al.get("character_end_times_seconds", []))
+    return words, []
 
 
 def format_srt_time(sec: float) -> str:
@@ -153,11 +206,15 @@ def fallback_offline_tts(text: str, out_wav: str, lang: str) -> tuple:
     return dur, cues
 
 
-def generate_voiceover(text: str, out_wav: str, out_json: str = None, out_srt: str = None, lang: str = "en", voice: str = None, rate: str = "+0%", force_offline: bool = False) -> dict:
-    chosen_voice = voice or DEFAULT_VOICES.get(lang, DEFAULT_VOICES["en"])
+def generate_voiceover(text: str, out_wav: str, out_json: str = None, out_srt: str = None, lang: str = "en", voice: str = None, rate: str = "+0%", force_offline: bool = False, engine: str = None) -> dict:
+    engine = (engine or os.environ.get("TTS_ENGINE") or ("elevenlabs" if os.environ.get("ELEVENLABS_API_KEY") else "edge")).lower()
+    if engine == "elevenlabs":
+        chosen_voice = voice or os.environ.get("ELEVENLABS_VOICE_ID") or ELEVENLABS_DEFAULT_VOICE
+    else:
+        chosen_voice = voice or DEFAULT_VOICES.get(lang, DEFAULT_VOICES["en"])
     os.makedirs(os.path.dirname(os.path.abspath(out_wav)), exist_ok=True)
 
-    engine_used = "edge-tts"
+    engine_used = "elevenlabs" if engine == "elevenlabs" else "edge-tts"
     cues = []
     words = []
 
@@ -165,7 +222,16 @@ def generate_voiceover(text: str, out_wav: str, out_json: str = None, out_srt: s
         with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as tf:
             tmp_mp3 = tf.name
         try:
-            words, sentences = asyncio.run(synthesize_edge_tts(text, chosen_voice, rate, tmp_mp3))
+            if engine == "elevenlabs":
+                try:
+                    words, sentences = synthesize_elevenlabs(text, chosen_voice, tmp_mp3)
+                except Exception as e:
+                    print(f"[tts] ElevenLabs failed ({e}); falling back to edge-tts", file=__import__("sys").stderr)
+                    engine_used = "edge-tts"
+                    chosen_voice = DEFAULT_VOICES.get(lang, DEFAULT_VOICES["en"])
+                    words, sentences = asyncio.run(synthesize_edge_tts(text, chosen_voice, rate, tmp_mp3))
+            else:
+                words, sentences = asyncio.run(synthesize_edge_tts(text, chosen_voice, rate, tmp_mp3))
             if os.path.getsize(tmp_mp3) > 512:
                 subprocess.run([
                     "ffmpeg", "-y", "-i", tmp_mp3, "-ar", "48000", "-ac", "2", out_wav
@@ -204,7 +270,8 @@ def main():
     p.add_argument("--text", help="Narration script text")
     p.add_argument("--script-file", help="Path to text file containing narration")
     p.add_argument("--lang", default="en", help="Language preset: en, en-female, zh, zh-female")
-    p.add_argument("--voice", default=None, help="Explicit edge-tts voice name")
+    p.add_argument("--engine", default=None, choices=["edge", "elevenlabs"], help="TTS engine (default: $TTS_ENGINE, else elevenlabs if ELEVENLABS_API_KEY is set, else edge)")
+    p.add_argument("--voice", default=None, help="Explicit voice: edge-tts name, or ElevenLabs voice id")
     p.add_argument("--rate", default="+0%", help="Speech rate adjustment, e.g. +5%%")
     p.add_argument("--offline", action="store_true", help="Force local offline TTS fallback")
     p.add_argument("--out-wav", required=True, help="Output 48kHz stereo WAV path")
@@ -228,6 +295,7 @@ def main():
         voice=args.voice,
         rate=args.rate,
         force_offline=args.offline,
+        engine=args.engine,
     )
     print(json.dumps({"ok": True, "engine": res["engine"], "duration": res["duration"], "cues": len(res["cues"])}))
 
