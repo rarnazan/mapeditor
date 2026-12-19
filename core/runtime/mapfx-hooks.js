@@ -25,7 +25,7 @@ export const HOOKS = {
   splitStat:   { tr: "İstatistik: iki parçaya bölünen nüfus", dur: 5.0, cam: "reveal",   tags: ["yüzde", "%", "nüfus", "oran", "yaşıyor", "percent", "population", "live", "share"] },
   closeness:   { tr: "Yakınlık: iki yer arası şaşırtıcı yakın", dur: 5.0, cam: "dive",   tags: ["yakın", "kilometre", "km", "mil", "mesafe", "arası", "komşu", "closer", "distance", "apart", "miles"] },
   crowd:       { tr: "İstisna: herkes yanarken tek ülke",     dur: 5.0, cam: "pullBack", tags: ["savaş", "yanarken", "istisna", "hariç", "tarafsız", "war", "spared", "neutral", "only country", "except"] },
-  whatIf:      { tr: "Ya olsaydı: sil tuşu",                  dur: 4.5, cam: "pullBack", tags: ["ya", "olsaydı", "silinse", "silseydi", "kaldırılsa", "what if", "deleted", "removed", "scenario", "senaryo"] },
+  whatIf:      { tr: "Ya olsaydı: sil tuşu",                  dur: 4.5, cam: "pullBack", tags: ["ya", "olsaydı", "olmasaydı", "olmasa", "ne olurdu", "silinse", "silseydi", "kaldırılsa", "what if", "deleted", "removed", "scenario", "senaryo"] },
   counter:     { tr: "Sayaç: yıllar ve herkesin hedefi",      dur: 5.0, cam: "dive",     tags: ["yıl", "yıldır", "boyunca", "asır", "yüzyıl", "years", "century", "kuşatma", "saldır", "siege", "everyone"] },
   titleCard:   { tr: "Soru kartı: başlık + soru rozeti",      dur: 4.5, cam: "pullBack", tags: ["kaç", "bugün", "how many", "hangi", "kim", "which", "today", "ülke", "toprak", "imparatorluk", "empire"] },
   zoomNowhere: { tr: "Zoom: boşluğa bak, küçük nokta ortaya çıkar", dur: 5.5, cam: "dive", tags: ["ada", "okyanus", "uzak", "küçük", "ıssız", "nerede", "island", "remote", "tiny", "where", "ocean", "micro"] },

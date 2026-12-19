@@ -1,0 +1,434 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Osmanlı Olmasaydı Ne Olurdu?</title>
+</head>
+<body>
+<script type="module">
+import { ExplainerStage } from "/core/runtime/stage.js";
+import { TAU, clamp, lerp, smoothstep, smootherstep, withAlpha } from "/core/runtime/motion.js";
+import { UNIT, LON0, LAT_TOP, COARSE } from "/projects/osmanli/geo.js";
+import { regionOf, glowRegion, hatchFill, flowRoute, curvePts, drawIcon, arrow, sticky, shipRoute, hookX, borderLine } from "/core/runtime/mapfx.js";
+import { MapCamera, pointAlong } from "/core/runtime/mapcam.js";
+import { sfxTimeline } from "/core/runtime/mapfx-sfx.js";
+import { hooks as HK, pickHook, whatIfProgress } from "/core/runtime/mapfx-hooks.js";
+import { WORDS, CAPTIONS } from "/projects/osmanli-olmasaydi/timing.js";
+
+const TOPIC = "Osmanlı olmasaydı ne olurdu?";
+const NARRATION = "Osmanlı hiç olmasaydı, harita nasıl görünürdü? Altı yüz yıllık bir imparatorluğu silelim ve bakalım. İlk şaşkınlık: Türkler Anadolu'dan silinmezdi. Onlar Anadolu'ya 1071'de Malazgirt'ten sonra gelmişti. Osmanlı ise 1300 civarında, Söğüt'te küçük bir beylikti. Çevresinde Karamanoğulları, Germiyan, Aydınoğulları gibi onlarca rakip vardı. Biri öne çıkardı. Hangisi? Kimse bilmiyor. İkinci değişiklik Balkanlar'da. Bizans zaten zayıflıyordu. Boşluğu Macarlar, Venedik ve Habsburglar doldurmaya çalışırdı. Bosna ve Arnavutluk'un bugünkü nüfus yapısı büyük ihtimalle başka olurdu. Üçüncüsü Mısır ve Şam. Memlûk Sultanlığı'nı 1517'de Osmanlı sona erdirdi. Onlar olmasaydı, Kahire'deki devlet daha uzun yaşayabilirdi. Dördüncüsü ticaret. Çoğumuz Osmanlı yüzünden Avrupalılar okyanuslara açıldı sanır. Oysa Portekiz, 1415'te Afrika kıyısındaki Ceuta'yı alıp güneye açılmıştı, İstanbul'un fethinden otuz sekiz yıl önce. Beşincisi bugünkü sınırlar. Irak, Suriye ve Ürdün'ün çizgilerini Osmanlı çizmedi. Onun çöküşünden sonra İngiltere ile Fransa cetvelle çizdi. Osmanlı hiç olmasaydı, paylaşılacak bir imparatorluk da olmazdı. O çizgiler hiç çizilmezdi. Ama haritada boşluk kalmaz. Yerini bir başkası doldururdu. Ve o başkasının neler yapacağını, hiç kimse bilemez.";
+
+/* word-aligned times: A("Karaman") = start of the n-th word that begins with that text (voice already offset) */
+const A = (pre, n = 0) => { let k = 0; for (const w of WORDS) if (w.t.startsWith(pre) && k++ === n) return w.s; throw new Error("word not found: " + pre); };
+const Z = (pre, n = 0) => { let k = 0; for (const w of WORDS) if (w.t.startsWith(pre) && k++ === n) return w.e; throw new Error("word not found: " + pre); };
+const DUR = 82;
+
+const T = {
+  key: 3.8,                                                     // DELETE key enters; it is pressed (l=1.05) exactly on "silelim"
+  first: A("İlk"), turks: A("Türkler"), t1071: A("1071'de"), arrive: A("gelmişti"), osm: A("Osmanlı", 1), y1300: A("1300"), sogut: A("Söğüt'te"),
+  karaman: A("Karamanoğulları"), germ: A("Germiyan"), aydin: A("Aydınoğulları"), rivals: A("onlarca"), one: A("Biri"), which: A("Hangisi"), nobody: A("Kimse"),
+  second: A("İkinci"), byz: A("Bizans"), hun: A("Macarlar"), ven: A("Venedik"), hab: A("Habsburglar"), fill: A("doldurmaya"), bosna: A("Bosna"), arn: A("Arnavutluk"), pop: A("nüfus"), other: A("başka"),
+  third: A("Üçüncüsü"), egypt: A("Mısır"), sham: A("Şam"), mam: A("Memlûk"), y1517: A("1517'de"), ended: A("sona"), without: A("olmasaydı,", 1), cairo: A("Kahire'deki"), longer: A("uzun"),
+  fourth: A("Dördüncüsü"), claim: A("Çoğumuz"), oceans: A("okyanuslara"), but: A("Oysa"), port: A("Portekiz,"), y1415: A("1415'te"), ceuta: A("Ceuta'yı"), conq: A("fethinden"), n38: A("otuz"),
+  fifth: A("Beşincisi"), iraq: A("Irak,"), syria: A("Suriye"), jordan: A("Ürdün'ün"), didnt: A("çizmedi."), ruler: A("cetvelle"), nothing: A("O", 0), erase: A("çizilmezdi."),
+  gap: A("Ama"), someone: A("başkası"), nobody2: A("hiç", 3),
+};
+T.nothing = A("çizgiler", 1);
+
+const stage = new ExplainerStage({
+  id: "osmanli-olmasaydi",
+  title: "Osmanlı Olmasaydı Ne Olurdu?",
+  duration: DUR, fps: 30, bg: "#091921",
+  chapters: [
+    { start: 0, end: 6, title: "Sil tuşu" },
+    { start: 6, end: 24.2, title: "Anadolu" },
+    { start: 24.2, end: 34.7, title: "Balkanlar" },
+    { start: 34.7, end: 43.2, title: "Mısır ve Şam" },
+    { start: 43.2, end: 55.2, title: "Ticaret" },
+    { start: 55.2, end: 73, title: "Sınırlar" },
+    { start: 73, end: DUR, title: "Boşluk" },
+  ],
+  captions: CAPTIONS,
+  events: [
+    { t: T.which, sfx: "riser", gain: 0.5 },
+    { t: T.nobody2 - 0.1, sfx: "sub_drop", gain: 0.7 }, { t: DUR - 3.2, sfx: "chime", gain: 0.5 },
+    ...sfxTimeline([
+      { id: "hook_" + pickHook(TOPIC)[0].id, t: T.key },
+      { id: "dive", t: T.first }, { id: "dive", t: T.osm }, { id: "dive", t: T.second }, { id: "dive", t: T.third }, { id: "pullBack", t: T.fourth }, { id: "dive", t: T.fifth }, { id: "pullBack", t: T.gap },
+      { id: "glowRegion", t: T.turks }, { id: "glowRegion", t: T.bosna }, { id: "glowRegion", t: T.egypt }, { id: "glowRegion", t: T.iraq },
+      { id: "flowRoute", t: T.t1071 }, { id: "flowRoute", t: T.ended },
+      { id: "arrow", t: T.hun }, { id: "arrow", t: T.ven }, { id: "arrow", t: T.hab },
+      { id: "sticky", t: T.t1071 }, { id: "sticky", t: T.y1517 }, { id: "sticky", t: T.y1415 }, { id: "sticky", t: T.conq }, { id: "sticky", t: T.n38 },
+      { id: "shipRoute", t: T.y1415 }, { id: "borderLine", t: T.ruler },
+    ]),
+  ],
+});
+stage.meta.bgm = "docu_drone";
+stage.meta.lang = "tr";
+stage.meta.narration = NARRATION;
+
+const S = smoothstep, E = smootherstep;
+const INK = "#14242a", PAPER = "#f4ebd4", LAND = "#dbc39a", SEA0 = "#0d2c39", SEA1 = "#061219";
+const GOLD = "#ffda36", RED = "#ff4a32", ICE = "#71e9ed", OTT = "#a9332a", VIOLET = "#b49cff";
+const HEAVY = '"Arial Black", "Helvetica Neue", Arial, sans-serif';
+const SANS = '"Helvetica Neue", Arial, sans-serif';
+const SERIF = 'Georgia, "Times New Roman", serif';
+const MONO = '"SFMono-Regular", Menlo, "Courier New", monospace';
+const ctx = stage.ctx;
+
+/* ───────────── projection / geometry (same baked Natural Earth module as the Osmanlı film) ───────────── */
+const merc = (lat) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) * (180 / Math.PI);
+const MTOP = merc(LAT_TOP);
+const wx = (lon) => (lon - LON0) * UNIT;
+const wy = (lat) => (MTOP - merc(lat)) * UNIT;
+const REGIONS = {};
+const land = new Map(COARSE.map((c) => [c.n, new Path2D(c.d)]));
+
+/* Ottoman core around 1550, drawn as the reference body the tributaries sit around. [name, share] */
+const CORE = ["Turkey", "Greece", "Bulgaria", "Macedonia", "Kosovo", "Albania", "Serbia", "Bosnia and Herz.", "Montenegro", "Hungary",
+  "Syria", "Lebanon", "Israel", "Palestine", "Jordan", "Iraq", "Egypt", "Libya", "Tunisia", "Algeria", "Cyprus", "N. Cyprus"];
+const PARTIAL = new Set(["Hungary", "Libya"]);
+
+
+const reg = (n) => (REGIONS[n] ??= regionOf(COARSE, n));
+
+/* ───────────── camera: one move per change ───────────── */
+const invMerc = (m) => (2 * Math.atan(Math.exp((m * Math.PI) / 180)) - Math.PI / 2) * (180 / Math.PI);
+const shot = (lon, lat, k) => ({ x: wx(lon), y: wy(lat), s: k / UNIT });
+function buildCamera(portrait) {
+  const K = (lon, lat, k) => shot(lon, lat, portrait ? k : k * 1.3);
+  return new MapCamera(K(26, 38.5, 19))
+    .dive({ a: T.first - 0.2, d: 2.6, to: K(36, 39.4, 50) })                 // Anadolu
+    .dive({ a: T.osm - 0.4, d: 2.4, to: K(30.4, 39.0, 135) })                // Söğüt çevresi
+    .dive({ a: T.second - 0.3, d: 2.6, to: K(21.5, 44.2, 58) })              // Balkanlar
+    .dive({ a: T.third - 0.2, d: 2.6, to: K(33.5, 31.8, 52) })               // Mısır ve Şam
+    .pullBack({ a: T.fourth - 0.2, d: 2.8, to: K(11.5, 38, 23) })             // Akdeniz ve Atlantik kıyısı
+    .dive({ a: T.fifth - 0.3, d: 2.8, to: K(41.5, 33.8, 64) })               // Irak · Suriye · Ürdün
+    .pullBack({ a: T.gap - 0.3, d: 3.4, to: K(27, 37.5, 20) });              // boşluk
+}
+const CAMS = {};
+function camera(t, st) {
+  const c = (CAMS[st.isPortrait] ??= buildCamera(st.isPortrait)).at(t);
+  return { lon: c.x / UNIT + LON0, lat: invMerc(MTOP - c.y / UNIT), k: c.s * UNIT, shiftY: st.isPortrait ? 70 : 0 };
+}
+let cam = null;
+const toScreen = (lon, lat, st) => {
+  const s = cam.k / UNIT;
+  return [st.W / 2 + (wx(lon) - wx(cam.lon)) * s, st.H / 2 + cam.shiftY + (wy(lat) - wy(cam.lat)) * s];
+};
+const worldDo = (st, fn) => { const s = cam.k / UNIT; ctx.save(); ctx.translate(st.W / 2, st.H / 2 + cam.shiftY); ctx.scale(s, s); ctx.translate(-wx(cam.lon), -wy(cam.lat)); fn(1 / s); ctx.restore(); };
+const DEL = (t) => whatIfProgress(t - T.key);                  // 0 → 1: how deleted the Ottoman body is
+
+/* ───────────── map ───────────── */
+function halo(st, lon, lat, r, rgb, a) {
+  if (a < 0.01) return;
+  const x = wx(lon), y = wy(lat), rx = r * UNIT, ry = rx / Math.cos(lat * TAU / 360);
+  ctx.save(); ctx.translate(x, y); ctx.scale(1, ry / rx);
+  const gr = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+  gr.addColorStop(0, `rgba(${rgb},${0.85 * a})`); gr.addColorStop(0.55, `rgba(${rgb},${0.38 * a})`); gr.addColorStop(1, `rgba(${rgb},0)`);
+  ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(0, 0, rx, 0, TAU); ctx.fill(); ctx.restore();
+}
+const RIVALS = [
+  { id: "karaman", name: "KARAMANOĞULLARI", lon: 33.2, lat: 37.18, t0: T.karaman, dx: 0, dy: 56 },
+  { id: "germiyan", name: "GERMİYAN", lon: 29.98, lat: 39.42, t0: T.germ, dx: -170, dy: 46 },
+  { id: "aydin", name: "AYDINOĞULLARI", lon: 27.85, lat: 38.25, t0: T.aydin, dx: 40, dy: 56 },
+];
+const SOGUT = [30.18, 40.02], MALAZGIRT = [42.54, 39.14], ISTANBUL = [28.98, 41.01], CAIRO = [31.24, 30.04];
+
+function drawMap(t, st) {
+  const g = ctx.createLinearGradient(0, 0, 0, st.H); g.addColorStop(0, SEA0); g.addColorStop(1, SEA1);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, st.W, st.H);
+  const k = cam.k, s = k / UNIT, px = 1 / s, del = DEL(t);
+  ctx.save();
+  ctx.translate(st.W / 2, st.H / 2 + cam.shiftY); ctx.scale(s, s); ctx.translate(-wx(cam.lon), -wy(cam.lat));
+  ctx.lineWidth = px * 1.2; ctx.strokeStyle = "rgba(113,233,237,0.075)"; ctx.beginPath();
+  const step = k > 70 ? 2 : 5;
+  for (let lo = Math.ceil(LON0 / step) * step; lo <= 64; lo += step) { ctx.moveTo(wx(lo), 0); ctx.lineTo(wx(lo), wy(0)); }
+  for (let la = 0; la <= LAT_TOP; la += step) { ctx.moveTo(0, wy(la)); ctx.lineTo(wx(64), wy(la)); }
+  ctx.stroke();
+  ctx.lineJoin = "round";
+  for (const [w, a] of [[46, 0.07], [26, 0.09], [12, 0.12]]) { ctx.lineWidth = px * w; ctx.strokeStyle = `rgba(113,233,237,${a})`; for (const c of COARSE) ctx.stroke(land.get(c.n)); }
+  ctx.fillStyle = LAND; for (const c of COARSE) ctx.fill(land.get(c.n), "evenodd");
+
+  // the Ottoman body: red until the DELETE key, then a hatched hole — "boşluk"
+  const show = S(0.25, 0.9, t);
+  for (const n of CORE) { ctx.globalAlpha = show * (1 - del) * (PARTIAL.has(n) ? 0.62 : 0.9); ctx.fillStyle = OTT; ctx.fill(land.get(n), "evenodd"); }
+  ctx.globalAlpha = 1;
+  const holeA = del * (1 - S(T.gap + 1.2, T.gap + 3.6, t) * 0.0);
+  if (holeA > 0.01) for (const n of CORE) { ctx.save(); ctx.globalAlpha = holeA * 0.9; hatchFill(ctx, reg(n), { color: "#7d8f97", base: "rgba(20,36,42,0.35)", baseAlpha: 0.5, alpha: 0.5, spacing: 15, lineWidth: 1.6, px, t, drift: 6 }); ctx.restore(); }
+
+  // 1 · Anadolu
+  const turk = S(T.turks, T.turks + 0.9, t) * (1 - S(T.second - 0.2, T.second + 0.8, t));
+  if (turk > 0.01) glowRegion(ctx, reg("Turkey"), { p: turk, color: ICE, px, fill: 0.16, t });
+  // 2 · Balkanlar
+  for (const [n, t0, col] of [["Bosnia and Herz.", T.bosna, GOLD], ["Albania", T.arn, GOLD]]) {
+    const a = S(t0, t0 + 0.8, t) * (1 - S(T.third - 0.3, T.third + 0.5, t)); if (a > 0.01) { ctx.save(); ctx.globalAlpha = a; hatchFill(ctx, reg(n), { color: col, alpha: 0.7, spacing: 9, lineWidth: 1.8, px, t, drift: 14 }); ctx.restore(); glowRegion(ctx, reg(n), { p: a, color: col, px, fill: 0.2, t }); }
+  }
+  // 3 · Mısır ve Şam
+  for (const [n, t0] of [["Egypt", T.egypt], ["Syria", T.sham]]) {
+    const a = S(t0, t0 + 0.8, t) * (1 - S(T.fourth - 0.3, T.fourth + 0.6, t)); if (a > 0.01) glowRegion(ctx, reg(n), { p: a, color: "#7be0b5", px, fill: 0.2, t });
+  }
+  // 5 · Irak · Suriye · Ürdün
+  for (const [n, t0] of [["Iraq", T.iraq], ["Syria", T.syria], ["Jordan", T.jordan]]) {
+    const a = S(t0, t0 + 0.7, t) * (1 - S(T.erase, T.erase + 0.9, t)); if (a > 0.01) glowRegion(ctx, reg(n), { p: a, color: ICE, px, fill: 0.18, t });
+  }
+  // halos: rivals of the Ottomans, the Ottomans, Cairo, the Balkan claimants
+  const pulse = 0.75 + 0.25 * Math.sin(t * 6), whichA = S(T.one, T.one + 0.3, t) * (1 - S(T.second - 0.4, T.second, t));
+  const hOut = 1 - S(T.second - 0.5, T.second + 0.3, t);
+  halo(st, SOGUT[0], SOGUT[1], 0.4 * E(T.y1300, T.y1300 + 0.8, t), "255,74,50", S(T.sogut - 0.3, T.sogut + 0.4, t) * hOut * (0.7 + 0.3 * whichA * pulse));
+  for (const r of RIVALS) halo(st, r.lon, r.lat, 0.5 * (0.7 + 0.3 * E(r.t0, r.t0 + 0.7, t)), "180,156,255", S(r.t0, r.t0 + 0.5, t) * hOut * (0.75 + 0.25 * whichA * pulse));
+  halo(st, CAIRO[0], CAIRO[1], 0.7, "255,218,54", S(T.cairo, T.cairo + 0.8, t) * (1 - S(T.fourth, T.fourth + 0.8, t)));
+  ctx.lineWidth = px * 1.1; ctx.strokeStyle = "rgba(20,36,42,0.5)"; for (const c of COARSE) ctx.stroke(land.get(c.n));
+  ctx.save(); ctx.translate(-px * 1.2, -px * 1.2); ctx.lineWidth = px * 1.0; ctx.strokeStyle = "rgba(255,248,226,0.33)"; for (const c of COARSE) ctx.stroke(land.get(c.n)); ctx.restore();
+  ctx.restore();
+}
+
+function mapLabels(t, st) {
+  const sea = "rgba(113,233,237,0.62)", sc = st.isPortrait ? 1 : 1.1, o = 1 - S(DUR - 2.4, DUR - 1.8, t);
+  const k = cam.k / (st.isPortrait ? 1 : 1.3);
+  const L = (text, lon, lat, kmin, kmax, size, color, style = "italic", sp = 6) => {
+    const a = S(kmin * 0.85, kmin, k) * (1 - S(kmax, kmax * 1.2, k)) * o; if (a < 0.05) return;
+    const [x, y] = toScreen(lon, lat, st);
+    if (x < st.safe.left + 100 || x > st.safe.right - 100 || y < st.safe.top + 230 || y > st.safe.bottom - 190) return;
+    st.drawText(text, x, y, { size, weight: 600, family: SERIF, style, color, align: "center", baseline: "middle", letterSpacing: sp, alpha: a, role: "map" });
+  };
+  L("KARADENİZ", 34, 43.4, 18, 90, 24 * sc, sea); L("AKDENİZ", 19, 34.6, 18, 70, 26 * sc, sea); L("ATLAS OKYANUSU", -10, 33, 20, 60, 22 * sc, sea);
+  L("KIZILDENİZ", 36, 21.5, 40, 90, 22 * sc, sea); L("İTALYA", 12.6, 42.4, 18, 70, 24 * sc, "rgba(20,36,42,0.72)", "normal", 8);
+}
+
+/* ───────────── places (typed chips, named the moment the narration says them) ───────────── */
+const onScreen = (x, y, st, m = 30) => x > m && x < st.W - m && y > st.safe.top + 60 && y < st.H - m;
+function slipRect(st) {                                         // where the fixed slip sits; map chips keep clear of it
+  const p = st.isPortrait, ww = Math.min(p ? 640 : 560, st.safe.w), hh = p ? 136 : 120;
+  return { x0: (p ? st.W / 2 - ww / 2 : st.safe.right - ww) - 20, x1: (p ? st.W / 2 + ww / 2 : st.safe.right) + 20, y0: (p ? st.safe.bottom - 330 : st.safe.top + 40) - 30, y1: (p ? st.safe.bottom - 330 : st.safe.top + 40) + hh + 30 };
+}
+const underSlip = (x, y, st) => { const r = slipRect(st); return x > r.x0 && x < r.x1 && y > r.y0 && y < r.y1; };
+const captionZone = (y, st) => y > st.safe.bottom - 140;
+
+
+
+const KINDS = {
+  sehir:    { tag: "ŞEHİR",    bg: "#f4ebd4",               fg: INK,       edge: "#c8b78e", tagBg: RED,       tagFg: "#fff" },
+  devlet:   { tag: "DEVLET",   bg: "rgba(8,22,30,0.94)",    fg: PAPER,     edge: GOLD,      tagBg: GOLD,      tagFg: INK },
+  prenslik: { tag: "PRENSLİK", bg: "rgba(38,24,78,0.95)",   fg: "#efe8ff", edge: "#b49cff", tagBg: "#b49cff", tagFg: "#1d1240" },
+  ada:      { tag: "ADA",      bg: "rgba(10,58,50,0.95)",   fg: "#dcfff0", edge: "#7be0b5", tagBg: "#7be0b5", tagFg: "#06322a" },
+  nehir:    { tag: "NEHİR",    bg: "rgba(10,40,84,0.94)",   fg: "#dcecff", edge: "#6cb4ff", tagBg: "#6cb4ff", tagFg: "#08264d" },
+};
+
+const PLACES = [
+  { kind: "sehir",  name: "Malazgirt",  lon: MALAZGIRT[0], lat: MALAZGIRT[1], t0: T.t1071, t1: T.sogut - 0.5, dy: 56 },
+  { kind: "sehir",  name: "Söğüt",      lon: SOGUT[0], lat: SOGUT[1], t0: T.sogut, t1: T.second - 0.3, dy: -62 },
+  { kind: "prenslik", name: "Karamanoğulları", lon: RIVALS[0].lon, lat: RIVALS[0].lat, t0: T.karaman, t1: T.second - 0.3, dx: 0, dy: 56 },
+  { kind: "prenslik", name: "Germiyan", lon: RIVALS[1].lon, lat: RIVALS[1].lat, t0: T.germ, t1: T.second - 0.3, dx: -170, dy: 46 },
+  { kind: "prenslik", name: "Aydınoğulları", lon: RIVALS[2].lon, lat: RIVALS[2].lat, t0: T.aydin, t1: T.second - 0.3, dx: 40, dy: 56 },
+  { kind: "sehir",  name: "İstanbul",   lon: ISTANBUL[0], lat: ISTANBUL[1], t0: T.byz, t1: T.third - 0.3, dy: 52 },
+  { kind: "devlet", name: "Macarlar",   lon: 19.04, lat: 47.5, t0: T.hun, t1: T.third - 0.3, dy: -54 },
+  { kind: "devlet", name: "Venedik",    lon: 12.33, lat: 45.44, t0: T.ven, t1: T.third - 0.3, dy: -54 },
+  { kind: "devlet", name: "Habsburg",   lon: 16.37, lat: 48.21, t0: T.hab, t1: T.third - 0.3, dy: -54, dx: 20 },
+  { kind: "sehir",  name: "Kahire",     lon: CAIRO[0], lat: CAIRO[1], t0: T.cairo, t1: T.fourth - 0.2, dy: 56 },
+  { kind: "sehir",  name: "Lizbon",     lon: -9.14, lat: 38.72, t0: T.port, t1: T.fifth - 0.3, dy: -52, dx: 60 },
+  { kind: "sehir",  name: "Ceuta",      lon: -5.31, lat: 35.89, t0: T.ceuta, t1: T.fifth - 0.3, dy: 56, dx: 40 },
+  { kind: "sehir",  name: "İstanbul",   lon: ISTANBUL[0], lat: ISTANBUL[1], t0: T.conq - 0.3, t1: T.fifth - 0.3, dy: 56 },
+];
+function placeChip(st, { kind, name, x, y, a, dx = 0, dy = -50 }) {
+  const K = KINDS[kind], p = st.isPortrait, ns = p ? 27 : 24, ts = p ? 15 : 14;
+  ctx.save();
+  ctx.font = `900 ${ns}px ${SANS}`; const nw = ctx.measureText(name).width;
+  ctx.restore();
+  const tw = 0, strip = 16, h = ns + 20, w = strip + nw + 40;       // no type word: the colour strip + marker tell the kind
+  const tryAt = (ddy) => {
+    const cx = clamp(x + dx, st.safe.left + w / 2, st.safe.right - w / 2), cy = y + ddy;
+    return { cx, cy, ok: cy > st.safe.top + 250 && cy < st.safe.bottom - 150 && !underSlip(cx, cy, st) };
+  };
+  let pos = tryAt(dy); if (!pos.ok) { const alt = tryAt(-dy); if (alt.ok) pos = alt; else if (!pos.ok) return; }
+  const { cx, cy } = pos, x0 = cx - w / 2, y0 = cy - h / 2;
+  ctx.save(); ctx.globalAlpha = a;
+  if (dx || dy) { ctx.strokeStyle = K.edge; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(cx, cy + (cy > y ? -h / 2 : h / 2)); if (dx) { ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x0 < x ? x0 + w : x0, cy); } ctx.stroke(); }
+  ctx.shadowColor = "rgba(0,0,0,0.45)"; ctx.shadowBlur = 14; ctx.shadowOffsetY = 5;
+  ctx.fillStyle = K.bg; roundRect(x0, y0, w, h, 8); ctx.fill(); ctx.shadowColor = "transparent";
+  ctx.lineWidth = 3; ctx.strokeStyle = K.edge; ctx.stroke();
+  ctx.fillStyle = K.tagBg; ctx.beginPath(); ctx.roundRect(x0, y0, strip, h, [8, 0, 0, 8]); ctx.fill();
+  ctx.restore();
+  st.drawText(name, x0 + strip + 20, cy + 1, { size: ns, weight: 900, family: SANS, color: K.fg, baseline: "middle", alpha: a, role: "map" });
+}
+
+function marker(kind, x, y, a, t) {
+  ctx.save(); ctx.globalAlpha = a;
+  if (kind === "sehir") { ctx.fillStyle = RED; ctx.strokeStyle = PAPER; ctx.lineWidth = 4; ctx.beginPath(); ctx.rect(x - 9, y - 9, 18, 18); ctx.fill(); ctx.stroke(); }
+  else if (kind === "ada") { ctx.fillStyle = "#7be0b5"; ctx.strokeStyle = "#06322a"; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(x, y - 12); ctx.lineTo(x + 12, y); ctx.lineTo(x, y + 12); ctx.lineTo(x - 12, y); ctx.closePath(); ctx.fill(); ctx.stroke(); }
+  else if (kind === "nehir") { ctx.fillStyle = "#6cb4ff"; ctx.strokeStyle = "#08264d"; ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(x, y, 9, 0, TAU); ctx.fill(); ctx.stroke(); }
+  ctx.restore();
+}
+
+
+function places(st, t) {
+  for (const pl of PLACES) {
+    const a = S(pl.t0, pl.t0 + 0.35, t) * (1 - S(pl.t1 - 0.4, pl.t1, t)); if (a < 0.02) continue;
+    const [x, y] = toScreen(pl.lon, pl.lat, st);
+    if (!onScreen(x, y, st)) continue;
+    marker(pl.kind, x, y, a, t);
+    placeChip(st, { kind: pl.kind, name: pl.name, x, y, a, dx: pl.dx || 0, dy: pl.dy ?? -50 });
+  }
+}
+
+/* ───────────── scene effects drawn in screen space ───────────── */
+const lerpPt = (a, b, u) => [lerp(a[0], b[0], u), lerp(a[1], b[1], u)];
+function effects(st, t) {
+  // 1 · Malazgirt → Anadolu: the Turks were already there
+  const r1 = E(T.t1071, T.arrive + 0.2, t) , f1 = 1 - S(T.osm - 0.3, T.osm + 0.4, t);
+  if (r1 > 0.001 && f1 > 0.01) {
+    const pts = curvePts(toScreen(...MALAZGIRT, st), toScreen(...SOGUT, st), 0.18, 40);
+    ctx.save(); ctx.globalAlpha = f1; flowRoute(ctx, pts, { p: r1, t, color: ICE, width: 7, glow: 16, speed: 70 }); ctx.restore();
+  }
+  // "which one?" — a question mark over the contenders
+  const q = S(T.which, T.which + 0.35, t) * (1 - S(T.second - 0.5, T.second - 0.1, t));
+  if (q > 0.02) {
+    const [x, y] = toScreen(30.3, 38.9, st), bob = Math.sin(t * 5) * 8;
+    st.drawText("?", x, y + bob - 30, { size: 250, weight: 900, family: HEAVY, color: GOLD, align: "center", baseline: "middle", alpha: q, shadowBlur: 34, shadowColor: "rgba(6,18,25,0.95)", role: "headline", decorative: true });
+  }
+  // 2 · Balkanlar: three claimants press into the vacuum
+  const centre = toScreen(21.0, 43.9, st), balkEnd = 1 - S(T.third - 0.5, T.third - 0.1, t);
+  for (const [t0, lon, lat, col, bend] of [[T.hun, 19.04, 47.5, "#7be0b5", -0.18], [T.ven, 12.33, 45.44, ICE, 0.2], [T.hab, 16.37, 48.21, PAPER, 0.25]]) {
+    const p = E(t0 + 0.2, t0 + 1.1, t) * balkEnd; if (p < 0.01) continue;
+    const a = toScreen(lon, lat, st), b = lerpPt(a, centre, 0.82);
+    arrow(ctx, a, b, { p, t, color: col, width: 11, bend, head: 36 });
+  }
+  const bz = S(T.byz, T.byz + 0.5, t) * balkEnd;
+  if (bz > 0.02) { const [x, y] = toScreen(...ISTANBUL, st); ctx.save(); ctx.globalAlpha = bz * 0.9; ctx.strokeStyle = "#ffb25a"; ctx.lineWidth = 5; ctx.setLineDash([10, 9]); ctx.beginPath(); ctx.arc(x, y, 44 + 5 * Math.sin(t * 5), 0, TAU); ctx.stroke(); ctx.restore(); }
+  const pa = S(T.pop, T.pop + 0.4, t) * (1 - S(T.third - 0.5, T.third - 0.1, t));
+  if (pa > 0.02) { const [x, y] = toScreen(18.2, 43.0, st); sticky(ctx, "NÜFUS YAPISI ?", clamp(x, st.safe.left + 170, st.safe.right - 170), y - 40, { p: E(T.pop, T.pop + 0.4, t), size: st.isPortrait ? 32 : 28, angle: -0.06 }); }
+  // 3 · Mısır: the 1517 conquest route, then crossed out
+  const rt = E(T.ended, T.ended + 1.3, t), rtOut = 1 - S(T.fourth - 0.3, T.fourth + 0.3, t);
+  if (rt > 0.001 && rtOut > 0.01) {
+    const a = toScreen(...ISTANBUL, st), b = toScreen(...CAIRO, st), pts = curvePts(a, b, 0.18, 40), cut = S(T.without, T.without + 0.35, t);
+    ctx.save(); ctx.globalAlpha = rtOut * (1 - 0.55 * cut); flowRoute(ctx, pts, { p: rt, t, color: RED, width: 7, glow: 16, speed: 70 }); ctx.restore();
+    if (cut > 0.01) { const m = pointAlong(pts, 0.55); ctx.save(); ctx.globalAlpha = rtOut; hookX(ctx, { x: m.x, y: m.y, p: cut, t: t - T.without, size: st.isPortrait ? 84 : 70 }); ctx.restore(); }
+  }
+  // 4 · Ticaret: the popular claim stamped wrong, then Portugal's earlier voyage
+  const cl = S(T.claim, T.claim + 0.4, t) * (1 - S(T.but - 0.1, T.but + 0.3, t));
+  if (cl > 0.02) { const [x0, y] = toScreen(14, 36.2, st), x = clamp(x0, st.safe.left + 230, st.safe.right - 230); ctx.save(); ctx.globalAlpha = cl; st.drawText("OSMANLI → OKYANUS YOLU?", x, y, { size: st.isPortrait ? 34 : 30, weight: 900, family: SANS, color: PAPER, align: "center", baseline: "middle", strokeColor: "rgba(6,18,25,0.9)", strokeWidth: 8, maxWidth: st.safe.w, role: "map" }); ctx.restore(); }
+  if (S(T.oceans, T.oceans + 0.5, t) * (1 - S(T.but - 0.1, T.but + 0.3, t)) > 0.02) { const [x, y] = toScreen(-12, 37.5, st); ctx.save(); ctx.globalAlpha = S(T.oceans, T.oceans + 0.5, t) * (1 - S(T.but - 0.1, T.but + 0.3, t)); hookX(ctx, { x: clamp(x, 120, st.W - 120), y, p: S(T.oceans, T.oceans + 0.4, t), t: t - T.oceans, size: 60 }); ctx.restore(); }
+  const sp = E(T.y1415, T.ceuta + 1.6, t), ow = 1 - S(T.fifth - 0.2, T.fifth + 0.1, t);
+  if (sp > 0.001 && ow > 0.01) {
+    const a = toScreen(-9.14, 38.72, st), b = toScreen(-5.31, 35.89, st), pts = curvePts(a, b, 0.2, 24);
+    ctx.save(); ctx.globalAlpha = ow; shipRoute(ctx, pts, { p: sp, t, icon: "ship", color: "#ffffff", size: 66 }); ctx.restore();
+    const sA = S(T.y1415, T.y1415 + 0.3, t) * ow; if (sA > 0.02) { const [x, y] = toScreen(-9.14, 38.72, st); sticky(ctx, "1415", clamp(x + 150, 150, st.W - 150), y - 120, { p: sA, size: 46, color: ICE, ink: "#06222a", angle: -0.08 }); }
+    const cA = S(T.conq, T.conq + 0.3, t) * ow; if (cA > 0.02) { const [x, y] = toScreen(...ISTANBUL, st); sticky(ctx, "1453", clamp(x - 40, 150, st.W - 150), y - 110, { p: cA, size: 46, color: GOLD, angle: 0.06 }); }
+    const nA = S(T.n38, T.n38 + 0.4, t) * (1 - S(T.fifth - 0.2, T.fifth + 0.1, t));
+    if (nA > 0.02) { const [x1, y1] = toScreen(-5.31, 35.89, st), [x2, y2] = toScreen(...ISTANBUL, st); ctx.save(); ctx.globalAlpha = nA; const ay = Math.min(y1, y2) - 70; arrow(ctx, [x1 + 60, ay + 120], [x2 - 90, ay + 120], { p: E(T.n38, T.n38 + 0.9, t), t, color: GOLD, width: 9, head: 30 }); ctx.restore(); st.drawText("38 YIL ÖNCE", st.W / 2, ay + 190, { size: st.isPortrait ? 74 : 60, weight: 900, family: HEAVY, color: GOLD, align: "center", baseline: "middle", alpha: nA, shadowBlur: 24, shadowColor: "rgba(6,18,25,0.95)", maxWidth: st.safe.w, role: "headline" }); }
+  }
+  // 5 · cetvel çizgisi (Sykes–Picot, şematik): Akka → Kerkük, drawn on, then erased
+  const bl = E(T.ruler, T.ruler + 1.4, t) * (1 - E(T.erase, T.erase + 0.9, t));
+  if (bl > 0.01) {
+    const a = toScreen(35.07, 32.92, st), b = toScreen(44.39, 35.47, st);
+    ctx.save(); ctx.globalAlpha = Math.min(1, bl * 1.5); borderLine(ctx, [a, b], { p: 1, width: 10, color: "#ffffff", thick: true }); ctx.restore();
+    const la = S(T.ruler + 0.8, T.ruler + 1.4, t) * (1 - S(T.erase - 0.1, T.erase + 0.5, t)); if (la > 0.02) { const [mx, my] = lerpPt(a, b, 0.5); sticky(ctx, "1916 · CETVEL ÇİZGİSİ", clamp(mx, st.safe.left + 230, st.safe.right - 230), my + 90, { p: la, size: st.isPortrait ? 30 : 26, angle: 0.05 }); }
+  }
+  // 6 · the hole is refilled by claimants nobody can name
+  const vac = S(T.gap + 0.4, T.gap + 1.2, t) * (1 - S(DUR - 2.3, DUR - 1.8, t));
+  if (vac > 0.02) {
+    const c = toScreen(30, 36.5, st), W = st.W, H = st.H;
+    const from = [[st.safe.left + 40, H * 0.36], [W - st.safe.right + st.safe.right - 40, H * 0.36], [W / 2 - 200, H * 0.8], [W / 2 + 260, H * 0.78], [W / 2, H * 0.3]];
+    from.forEach((a, i) => { const p = E(T.someone + i * 0.12, T.someone + 1.4 + i * 0.12, t) * vac; if (p > 0.01) arrow(ctx, a, lerpPt(a, c, 0.7), { p, t, color: [GOLD, ICE, PAPER, "#7be0b5", VIOLET][i], width: 10, bend: i % 2 ? 0.18 : -0.18, head: 32 }); });
+    const bq = S(T.nobody2 - 0.2, T.nobody2 + 0.4, t) * vac;
+    if (bq > 0.02) st.drawText("?", c[0], c[1] - 20, { size: 420, weight: 900, family: HEAVY, color: GOLD, align: "center", baseline: "middle", alpha: bq, shadowBlur: 40, shadowColor: "rgba(6,18,25,0.95)", role: "headline", decorative: true });
+  }
+}
+
+/* ───────────── editorial layer ───────────── */
+function roundRect(x, y, w, h, r) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); }
+function slip(st, { t0, t1, t, title, sub, w, tone = "paper" }) {
+  const a = S(t0, t0 + 0.3, t) * (1 - S(t1 - 0.3, t1, t)); if (a < 0.02) return;
+  const p = st.isPortrait, hh = p ? 136 : 120, ww = Math.min(w, st.safe.w);
+  const x = p ? st.W / 2 - ww / 2 : st.safe.right - ww, y = p ? st.safe.bottom - 330 : st.safe.top + 40;
+  const rise = (1 - E(0, 1, (t - t0) / 0.45)) * 22;
+  ctx.save(); ctx.globalAlpha = a; ctx.translate(0, rise);
+  ctx.shadowColor = "rgba(0,0,0,0.4)"; ctx.shadowBlur = 22; ctx.shadowOffsetY = 8;
+  ctx.fillStyle = tone === "ink" ? "#0e252f" : PAPER; roundRect(x, y, ww, hh, 6); ctx.fill(); ctx.shadowColor = "transparent";
+  ctx.fillStyle = GOLD; roundRect(x + ww / 2 - 56, y - 11, 112, 22, 3); ctx.fill();
+  ctx.fillStyle = tone === "ink" ? GOLD : RED; ctx.fillRect(x + 22, y + hh - 18, 46, 4);
+  ctx.restore();
+  const col = tone === "ink" ? PAPER : INK;
+  st.drawText(title, x + 24, y + 56 + rise, { size: p ? 40 : 36, weight: 900, family: HEAVY, color: col, alpha: a, maxWidth: ww - 48, role: "headline" });
+  st.drawText(sub, x + 24, y + (p ? 100 : 92) + rise, { size: p ? 27 : 25, weight: 500, family: SERIF, style: "italic", color: tone === "ink" ? "rgba(244,235,212,0.85)" : "rgba(20,36,42,0.8)", alpha: a, maxWidth: ww - 48, role: "body" });
+}
+
+function notes(t, st) {
+  const w = st.isPortrait ? 660 : 560;
+  slip(st, { t, t0: T.t1071, t1: T.osm - 0.2, w, title: "MALAZGİRT · 1071", sub: "Türkler Anadolu'ya Osmanlı'dan önce geldi" });
+  slip(st, { t, t0: T.y1300, t1: T.karaman - 0.1, w, title: "SÖĞÜT · ≈1300", sub: "Osmanlı: küçük bir beylik", tone: "ink" });
+  slip(st, { t, t0: T.rivals, t1: T.one - 0.1, w, title: "ONLARCA BEYLİK", sub: "Biri öne çıkardı — hangisi, bilinmez" });
+  slip(st, { t, t0: T.fill, t1: T.pop - 0.1, w, title: "BOŞLUĞU KİM DOLDURUR?", sub: "Senaryo: Macarlar · Venedik · Habsburg" });
+  slip(st, { t, t0: T.y1517, t1: T.fourth - 0.2, w, title: "MEMLÛK SULTANLIĞI", sub: "1517'de Osmanlı'ya katıldı", tone: "ink" });
+  slip(st, { t, t0: T.claim, t1: T.but - 0.1, w, title: "POPÜLER İDDİA", sub: "“Osmanlı yüzünden okyanuslara açıldılar”", tone: "ink" });
+  slip(st, { t, t0: T.but, t1: T.fifth - 0.4, w, title: "KEŞİFLER ÖNCE BAŞLADI", sub: "Portekiz · Ceuta 1415 / İstanbul 1453" });
+  slip(st, { t, t0: T.ruler + 0.6, t1: T.erase, w, title: "CETVELLE ÇİZİLEN SINIRLAR", sub: "Osmanlı çöküşünden sonra · şematik", tone: "ink" });
+}
+
+const HEAD = [
+  { t0: T.first - 0.1, t1: T.second - 0.3, n: "1", text: "ANADOLU" },
+  { t0: T.second - 0.1, t1: T.third - 0.3, n: "2", text: "BALKANLAR" },
+  { t0: T.third - 0.1, t1: T.fourth - 0.3, n: "3", text: "MISIR VE ŞAM" },
+  { t0: T.fourth - 0.1, t1: T.fifth - 0.3, n: "4", text: "TİCARET YOLLARI" },
+  { t0: T.fifth - 0.1, t1: T.gap - 0.2, n: "5", text: "SINIRLAR" },
+];
+function header(t, st) {
+  const p = st.isPortrait, cx = st.W / 2;
+  for (const h of HEAD) {
+    const a = S(h.t0, h.t0 + 0.35, t) * (1 - S(h.t1 - 0.3, h.t1, t)); if (a < 0.02) continue;
+    const lift = (1 - E(0, 1, (t - h.t0) / 0.5)) * 24;
+    st.drawText(`DEĞİŞİKLİK ${h.n} / 5`, cx, (p ? 190 : 120) + lift, { size: p ? 26 : 22, weight: 700, family: MONO, color: GOLD, align: "center", letterSpacing: 5, alpha: a, maxWidth: st.safe.w, role: "kicker" });
+    st.drawText(h.text, cx, (p ? 270 : 190) + lift, { size: p ? 84 : 68, weight: 900, family: HEAVY, color: PAPER, align: "center", baseline: "middle", alpha: a, shadowBlur: 26, shadowColor: "rgba(6,18,25,0.95)", maxWidth: st.safe.w, role: "headline" });
+  }
+  // always-on honesty tag
+  const ta = S(T.first, T.first + 0.5, t) * (1 - S(DUR - 2.4, DUR - 1.9, t));
+  st.drawChip("TAHMİNİ SENARYO", st.safe.right - 130, st.safe.top + 8, { size: 18, weight: 700, bg: "rgba(8,22,30,0.88)", border: withAlpha(GOLD, 0.8), color: PAPER, align: "center", alpha: ta, dotColor: GOLD, family: MONO });
+}
+
+function opener(t, st) {
+  const p = st.isPortrait, cx = st.W / 2;
+  // question title before the key drops, then the DELETE hook (mapfx-hooks.whatIf, picked for this topic)
+  const a = S(0.1, 0.5, t) * (1 - S(T.key - 0.3, T.key + 0.4, t));
+  if (a > 0.02) {
+    st.drawText("OSMANLI", cx, p ? 430 : 300, { size: p ? 168 : 140, weight: 900, family: HEAVY, color: PAPER, align: "center", baseline: "middle", alpha: a, shadowBlur: 30, shadowColor: "rgba(6,18,25,0.95)", maxWidth: st.safe.w, role: "headline" });
+    st.drawText("OLMASAYDI?", cx, p ? 590 : 430, { size: p ? 140 : 116, weight: 900, family: HEAVY, color: GOLD, align: "center", baseline: "middle", alpha: a, shadowBlur: 30, shadowColor: "rgba(6,18,25,0.95)", maxWidth: st.safe.w, role: "headline" });
+    st.drawText("623 YILLIK İMPARATORLUK", cx, p ? 200 : 140, { size: p ? 26 : 22, weight: 700, family: MONO, color: GOLD, align: "center", letterSpacing: 5, alpha: a, maxWidth: st.safe.w, role: "kicker" });
+  }
+  if (t >= T.key - 0.2 && t < T.key + 4.6) { const id = pickHook(TOPIC)[0].id; HK[id]({ ctx, st }, t - T.key, { label: "DELETE", y: p ? 360 : 250 }); }
+}
+
+function endCard(t, st) {
+  const t0 = DUR - 2.2, a = S(t0, t0 + 0.5, t); if (a < 0.01) return;
+  ctx.save(); ctx.globalAlpha = a * 0.86; ctx.fillStyle = "#061219"; ctx.fillRect(0, 0, st.W, st.H); ctx.restore();
+  const p = st.isPortrait, cx = st.W / 2, cy = st.H / 2 - (p ? 120 : 30), e = E(0, 1, (t - t0 - 0.15) / 0.6);
+  st.drawText("HARİTADA BOŞLUK KALMAZ", cx, cy - (p ? 60 : 50), { size: p ? 82 : 70, weight: 900, family: HEAVY, color: PAPER, align: "center", baseline: "middle", alpha: a * e, maxWidth: st.safe.w, role: "headline" });
+  ctx.save(); ctx.globalAlpha = a * e; ctx.fillStyle = GOLD; ctx.fillRect(cx - 250 * e, cy + 20, 500 * e, 10); ctx.restore();
+  st.drawText("Sence boşluğu kim doldururdu?", cx, cy + (p ? 120 : 100), { size: p ? 46 : 40, weight: 600, family: SERIF, style: "italic", color: GOLD, align: "center", baseline: "middle", alpha: a * e, maxWidth: st.safe.w, role: "body" });
+  st.drawText("Bu bir tahmindir; tarih ve rakamlar yayından önce kaynakla doğrulanmalı.", cx, st.safe.bottom - (p ? 120 : 60), { size: p ? 26 : 22, weight: 500, family: SANS, color: "rgba(244,235,212,0.7)", align: "center", baseline: "middle", alpha: a * e, maxWidth: st.safe.w, role: "body" });
+}
+
+function vignette(st) {
+  const g1 = ctx.createLinearGradient(0, 0, 0, st.H * 0.36); g1.addColorStop(0, "rgba(6,18,25,0.97)"); g1.addColorStop(0.55, "rgba(6,18,25,0.86)"); g1.addColorStop(1, "rgba(6,18,25,0)");
+  ctx.fillStyle = g1; ctx.fillRect(0, 0, st.W, st.H * 0.36);
+  const g2 = ctx.createLinearGradient(0, st.H * 0.7, 0, st.H); g2.addColorStop(0, "rgba(6,18,25,0)"); g2.addColorStop(1, "rgba(6,18,25,0.88)");
+  ctx.fillStyle = g2; ctx.fillRect(0, st.H * 0.7, st.W, st.H * 0.3);
+}
+
+
+stage.start((t, st) => {
+  cam = camera(t, st);
+  drawMap(t, st);
+  vignette(st);
+  mapLabels(t, st);
+  effects(st, t);
+  places(st, t);
+  opener(t, st);
+  header(t, st);
+  notes(t, st);
+  endCard(t, st);
+  st.drawCaptions(t, stage.meta.captions, { bg: "rgba(8,22,30,0.88)", color: PAPER, accent: GOLD, size: st.isPortrait ? 38 : 36, y: st.safe.bottom - (st.isPortrait ? 56 : 24) });
+});
+</script>
+</body>
+</html>

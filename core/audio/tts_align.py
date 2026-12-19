@@ -79,6 +79,13 @@ def synthesize_elevenlabs(text: str, voice_id: str, out_mp3: str, model: str = N
     return words, []
 
 
+def _cache_paths(text: str, voice_id: str, model: str):
+    import hashlib
+    root = os.environ.get("TTS_CACHE_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".tts-cache")
+    key = hashlib.sha1(f"elevenlabs|{voice_id}|{model}|{text}".encode("utf-8")).hexdigest()[:20]
+    return os.path.abspath(root), key
+
+
 def format_srt_time(sec: float) -> str:
     ms_total = max(0, int(round(sec * 1000)))
     hrs = ms_total // 3600000
@@ -224,7 +231,21 @@ def generate_voiceover(text: str, out_wav: str, out_json: str = None, out_srt: s
         try:
             if engine == "elevenlabs":
                 try:
-                    words, sentences = synthesize_elevenlabs(text, chosen_voice, tmp_mp3)
+                    model = os.environ.get("ELEVENLABS_MODEL", ELEVENLABS_MODEL)
+                    root, key = _cache_paths(text, chosen_voice, model)
+                    c_wav, c_json = os.path.join(root, key + ".wav"), os.path.join(root, key + ".words.json")
+                    if os.path.exists(c_wav) and os.path.exists(c_json):      # identical text+voice -> identical audio and timings
+                        shutil.copyfile(c_wav, out_wav)
+                        with open(c_json, encoding="utf-8") as f:
+                            words = json.load(f)
+                        dur = probe_duration(out_wav)
+                        cues = group_words_to_cues(words)
+                        return _finish(out_wav, out_json, out_srt, "elevenlabs", chosen_voice, dur, cues, words)
+                    words, sentences = synthesize_elevenlabs(text, chosen_voice, tmp_mp3, model)
+                    os.makedirs(root, exist_ok=True)
+                    subprocess.run(["ffmpeg", "-y", "-i", tmp_mp3, "-ar", "48000", "-ac", "2", c_wav], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    with open(c_json, "w", encoding="utf-8") as f:
+                        json.dump(words, f, ensure_ascii=False)
                 except Exception as e:
                     print(f"[tts] ElevenLabs failed ({e}); falling back to edge-tts", file=__import__("sys").stderr)
                     engine_used = "edge-tts"
@@ -250,6 +271,10 @@ def generate_voiceover(text: str, out_wav: str, out_json: str = None, out_srt: s
         engine_used = "offline-fallback"
         dur, cues = fallback_offline_tts(text, out_wav, lang)
 
+    return _finish(out_wav, out_json, out_srt, engine_used, chosen_voice, dur, cues, words)
+
+
+def _finish(out_wav, out_json, out_srt, engine_used, chosen_voice, dur, cues, words) -> dict:
     payload = {
         "engine": engine_used,
         "voice": chosen_voice,
